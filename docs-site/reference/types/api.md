@@ -1,48 +1,11 @@
-# api 门面工具域
+# api 类型参考
 
-> 定义位置：`types/api.d.ts`。`IExtensionApi` 及其工具子面。总览见各
-> [工具面 API](/reference/api/events) 页面，此处按类型逐一说明。
-
-## IExtensionApi
-
-```ts
-interface IExtensionApi {
-  events: IExtensionEventApi
-  emitAndAwait<T = any>(eventName: string, ...args: any[]): Promise<T[]>
-  onAsync(eventName: string, listener: (...args: any[]) => PromiseLike<any> | any): void
-  vfs: IExtensionVfsApi
-  loadOrder: { deploy(providerId: string): Promise<LoadOrderSnapshot> }
-  util: { GameStoreHelper; steam; ui; fomod; path; fs; archive; fileParseApi; sanitizeFilename; pathPattern }
-}
-```
-
-受限门面：除 events/path/sanitizeFilename/pathPattern 等本地工具外，其余方法走 RPC 由主线程白名单解析。
-
-## IExtensionEventApi
-
-```ts
-interface IExtensionEventApi {
-  on(eventName: string, listener: ExtensionEventListener): void
-  once(eventName: string, listener: ExtensionEventListener): void
-  removeListener(eventName: string, listener: ExtensionEventListener): void
-  emit(eventName: string, ...args: any[]): boolean
-}
-```
-
-扩展沙箱内本地事件总线。用法见 [events](/reference/api/events)。
-
-## ExtensionEventListener
-
-```ts
-type ExtensionEventListener = (...args: any[]) => unknown
-```
-
-事件监听器签名。
+对应源文件：`types/api.d.ts`。
 
 ## IExtensionPathApi
 
 ```ts
-interface IExtensionPathApi {
+export interface IExtensionPathApi {
   sep: string
   join(...segments: unknown[]): string
   normalize(filePath: unknown): string
@@ -52,21 +15,27 @@ interface IExtensionPathApi {
 }
 ```
 
-Node `path` 的同步本地封装。用法见 [path 与 fs](/reference/api/path-fs)。
-
-## IExtensionFsApi / IExtensionFsStats
+## IExtensionFsStats
 
 ```ts
-interface IExtensionFsApi {
-  stat(filePath: unknown): Promise<IExtensionFsStats>
-  readdir(filePath: unknown): Promise<string[]>
-  readFile(filePath: unknown, options?: ExtensionFsReadFileOptions): Promise<ExtensionFsReadFileResult>
-  statAsync(filePath: unknown): Promise<IExtensionFsStats>
-  readdirAsync(filePath: unknown): Promise<string[]>
-  readFileAsync(filePath: unknown, options?: ExtensionFsReadFileOptions): Promise<ExtensionFsReadFileResult>
-}
+export type ExtensionFsEncoding =
+  | 'ascii'
+  | 'utf8'
+  | 'utf-8'
+  | 'utf16le'
+  | 'utf-16le'
+  | 'ucs2'
+  | 'ucs-2'
+  | 'base64'
+  | 'base64url'
+  | 'latin1'
+  | 'binary'
+  | 'hex'
 
-interface IExtensionFsStats {
+export type ExtensionFsReadFileOptions = ExtensionFsEncoding | { encoding?: ExtensionFsEncoding | null } | null
+export type ExtensionFsReadFileResult = string | Uint8Array
+
+export interface IExtensionFsStats {
   isFile: boolean
   isDirectory: boolean
   isSymbolicLink: boolean
@@ -77,27 +46,33 @@ interface IExtensionFsStats {
 }
 ```
 
-受限只读文件接口；`*Async` 为同实现历史别名。
-
-## ExtensionFsReadFileOptions / ExtensionFsReadFileResult
+## IExtensionFsApi
 
 ```ts
-type ExtensionFsReadFileOptions = BufferEncoding | { encoding?: BufferEncoding | null } | null
-type ExtensionFsReadFileResult = string | Buffer
+export interface IExtensionFsApi {
+  stat(filePath: unknown): Promise<IExtensionFsStats>
+  readdir(filePath: unknown): Promise<string[]>
+  readFile(filePath: unknown, options?: ExtensionFsReadFileOptions): Promise<ExtensionFsReadFileResult>
+  statAsync(filePath: unknown): Promise<IExtensionFsStats>
+  readdirAsync(filePath: unknown): Promise<string[]>
+  readFileAsync(filePath: unknown, options?: ExtensionFsReadFileOptions): Promise<ExtensionFsReadFileResult>
+}
 ```
 
-`readFile` 的选项与返回类型。
-
-## IExtensionArchiveApi / IExtensionArchiveEntry
+## IExtensionArchiveEntry
 
 ```ts
-interface IExtensionArchiveEntry {
+export interface IExtensionArchiveEntry {
   path: string
   size?: number
   isDirectory: boolean
 }
+```
 
-interface IExtensionArchiveApi {
+## IExtensionArchiveApi
+
+```ts
+export interface IExtensionArchiveApi {
   extractZip(archivePath: unknown, destinationPath: unknown): Promise<string[]>
   extractZipAsync(archivePath: unknown, destinationPath: unknown): Promise<string[]>
   extractRar(archivePath: unknown, destinationPath: unknown): Promise<string[]>
@@ -111,46 +86,110 @@ interface IExtensionArchiveApi {
 }
 ```
 
-压缩包解压/列目录接口；`*Async` 为历史别名。用法见 [archive](/reference/api/archive)。
-
 ## IExtensionFileParseApi
 
 ```ts
-interface IExtensionFileParseApi {
+export interface IExtensionFileParseApi {
   parseXmlToObject(xml: unknown): Promise<Record<string, unknown>>
+  buildXmlFromObject(value: Record<string, unknown>): Promise<string>
 }
 ```
 
-XML 文本 → 普通对象。
-
-## Steam 相关类型
+## IExtensionConsoleApi
 
 ```ts
-interface IExtensionSteamLaunchOptionsEntry {
+export interface IExtensionConsoleApi {
+  log(...args: unknown[]): void
+  warn(...args: unknown[]): void
+  error(...args: unknown[]): void
+}
+```
+
+## ExtensionEventListener
+
+```ts
+export type ExtensionEventListener = (...args: any[]) => unknown
+```
+
+## IExtensionEventApi
+
+```ts
+export interface IExtensionEventApi {
+  on(eventName: string, listener: ExtensionEventListener): void
+  once(eventName: string, listener: ExtensionEventListener): void
+  removeListener(eventName: string, listener: ExtensionEventListener): void
+  emit(eventName: string, ...args: any[]): boolean
+}
+```
+
+## IExtensionSteamLaunchOptionsEntry
+
+```ts
+export interface IExtensionSteamLaunchOptionsEntry {
   userId: string
   localConfigPath: string
   launchOptions: string
 }
+```
 
-interface IExtensionSteamLaunchOptionFailure {
+## IExtensionSteamLaunchOptionFailure
+
+```ts
+export interface IExtensionSteamLaunchOptionFailure {
   userId: string
   localConfigPath: string
   message: string
 }
+```
 
-interface IExtensionSteamEnsureLaunchOptionResult {
+## IExtensionSteamEnsureLaunchOptionResult
+
+```ts
+export interface IExtensionSteamEnsureLaunchOptionResult {
   entries: IExtensionSteamLaunchOptionsEntry[]
   updatedUserIds: string[]
   failures: IExtensionSteamLaunchOptionFailure[]
 }
 ```
 
-启动参数条目、失败信息与 ensure 结果。用法见 [steam](/reference/api/steam)。
-
-## UI 相关类型
+## ArchiveRootUiRequestPayload / ArchiveRootUiResponsePayload
 
 ```ts
-interface IExtensionUiRequestPayload {
+export interface ArchiveRootTargetOption {
+  id: string
+  label: string
+  description?: string
+  destPrefix: string
+}
+
+export interface ArchiveRootKnownMarkers {
+  folders?: string[]
+  extensions?: string[]
+  rootFilenames?: string[]
+}
+
+export interface ArchiveRootUiRequestPayload extends IExtensionUiRequestPayload {
+  type: 'archive_root_select'
+  description?: string
+  modName?: string
+  files: string[]
+  suggestedPrefix?: string
+  targets?: ArchiveRootTargetOption[]
+  defaultTargetId?: string
+  knownMarkers?: ArchiveRootKnownMarkers
+}
+
+export interface ArchiveRootUiResponsePayload {
+  prefix: string
+  targetId: string
+  selectedFiles: string[]
+}
+```
+
+## IExtensionUiRequestPayload
+
+```ts
+export interface IExtensionUiRequestPayload {
   type?: string
   title?: string
   content?: string
@@ -172,17 +211,60 @@ interface IExtensionUiRequestPayload {
   cancel?: { text?: string; type?: string; visible?: boolean }
   [key: string]: unknown
 }
+```
 
-interface IExtensionUiResponse {
+## IExtensionUiResponse
+
+```ts
+export interface IExtensionUiResponse {
   requestId: string
   action: string
   confirmed: boolean
   payload?: unknown
 }
+```
 
-interface IExtensionUiRequestOptions {
+## IExtensionUiRequestOptions
+
+```ts
+export interface IExtensionUiRequestOptions {
   timeoutMs?: number
 }
 ```
 
-弹窗请求负载、响应与选项。用法见 [ui](/reference/api/ui)。
+## IExtensionApi
+
+```ts
+export interface IExtensionApi {
+  events: IExtensionEventApi
+  emitAndAwait<T = any>(eventName: string, ...args: any[]): Promise<T[]>
+  onAsync(eventName: string, listener: (...args: any[]) => PromiseLike<any> | any): void
+  vfs: IExtensionVfsApi
+  loadOrder: {
+    deploy(providerId: string): Promise<LoadOrderSnapshot>
+  }
+  util: {
+    GameStoreHelper: IGameStoreHelper
+    steam: {
+      findByAppId(appId: string | number): Promise<{ gamePath: string } | null>
+      getLaunchOptions(appId: string | number): Promise<IExtensionSteamLaunchOptionsEntry[]>
+      setLaunchOptions(appId: string | number, launchOptions: string): Promise<IExtensionSteamLaunchOptionsEntry[]>
+      ensureLaunchOptionArgument(appId: string | number, argument: string): Promise<IExtensionSteamEnsureLaunchOptionResult>
+      clearLaunchOptions(appId: string | number): Promise<IExtensionSteamLaunchOptionsEntry[]>
+      launchClient(): Promise<IExtensionUiResponse>
+    }
+    ui: {
+      request(payload: IExtensionUiRequestPayload, options?: IExtensionUiRequestOptions): Promise<IExtensionUiResponse>
+      notify(payload: IExtensionUiRequestPayload): void
+    }
+    fomod: FomodExtensionApi
+    path: IExtensionPathApi
+    fs: IExtensionFsApi
+    archive: IExtensionArchiveApi
+    fileParseApi: IExtensionFileParseApi
+    sanitizeFilename(name: unknown, fallback?: string): string
+    console: IExtensionConsoleApi
+    pathPattern: (game: { gamePath?: string }, template: string) => string
+  }
+}
+```

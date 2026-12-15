@@ -1,107 +1,59 @@
-# 扩展沙箱与加载模型
+# 扩展沙箱与 Node 运行时
 
-> 目标：扩展在 Worker 沙箱中执行，扩展代码不能危及宿主进程。
-> 本文行为以 SDK `extensionManager.ts` / `extensionSandboxManager.ts` 为准。
+## 执行与隔离模型
 
-## 一、加载顺序
+每个游戏 `appid` 在独立 Node `worker_threads` Worker 中运行对应的 extension 代码，主线程仅保存序列化后的配置与同签名 callback proxy：
 
-游戏页面打开或触发 Mod 操作时，基座为当前 `appid` 解析 extension，优先级从高到低：
+- 切换游戏不会主动销毁旧 Worker，以便后台安装、外部工具结果回调继续完成。
+- 真实函数（`queryPath`、`test`、`install`、`deserializeLoadOrder`、`merge`、`beforeRun` 等）始终驻留在 Worker 闭包内。
+- 非 `default` 扩展加载失败时回退到 `default` 扩展；仅当 `default` 也失败才向上报错。
 
-1. 用户设置里的 developer extension 路径（本地开发）
-2. 远端 extension 配置
-3. 本地 `extensions/${appid}.cjs`
-4. 以上不存在或加载失败时回退到 `extensions/default.cjs`
+### 扩展加载优先级
 
-回退到 default 时，`default` 的 `game.id` 即使写 `'default'`，也会被绑定到当前加载的 `appid`。
-非 default extension 加载失败会 fallback 到 default；default 也失败才向上返回失败。
+1. **开发者本地覆盖路径**（`developer`）
+2. **远端扩展配置**（`remote`）
+3. **内置按 appid 扩展**（`local`，`extensions/<appid>.cjs`）
+4. **通用兜底扩展**（`default`，`extensions/default.cjs`）
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Web as Web 界面
-    participant SDK as Mod 管理器基座
-    participant Worker as Extension Worker 沙箱
-    participant Ext as 你的 main(context)
+## 允许的 Node 内置模块（SDK 1.19+）
 
-    Web->>SDK: setGameConfig(appid)
-    SDK->>SDK: 解析 extension 来源<br/>developer > 远端 > 本地 appid > default
-    SDK->>Worker: 创建 Worker 并注入 extension 代码
-    Worker->>Ext: 调用 main(context)，传入 IExtensionContext 门面
-    Ext->>Worker: context.registerGame(config)
-    Worker->>SDK: contextCall: registerGame（配置 + callback 引用）
-    Ext->>Worker: registerModType / registerInstaller / ...
-    Worker->>SDK: contextCall: 注册各类能力（函数保存在 Worker）
-    SDK->>SDK: 建 GameContext，保存同签名 callback proxy
-```
+Worker 运行时通过受控 `require` 按显式白名单开放以下 **27 个 Node 内置模块**（同时支持裸名与 `node:` 前缀）：
 
-## 二、沙箱边界
+| 类别 | 允许模块 |
+| --- | --- |
+| 文件、路径与外部进程 | `fs`、`fs/promises`、`path`、`path/posix`、`path/win32`、`os`、`child_process` |
+| 基础工具 | `buffer`、`events`、`util`、`util/types`、`string_decoder`、`url`、`querystring`、`assert`、`assert/strict` |
+| 流与定时 | `stream`、`stream/promises`、`stream/consumers`、`stream/web`、`timers`、`timers/promises` |
+| 加密、压缩、文本与计时 | `crypto`、`zlib`、`readline`、`readline/promises`、`perf_hooks` |
 
-Worker runtime 会限制常见 Node 能力：
+### 只读兼容 `process`
 
-- `globalThis.process`、`globalThis.require`、`globalThis.module`、`globalThis.exports` 被隐藏。
-- 内部 CommonJS `require` 只允许白名单模块（目前仅 `path`）。
-- `fs`、`child_process`、`electron`、`module` 等不会暴露。
-- Worker 内 `console.log/warn/error` 会被转发到宿主日志。
+`require('process')` / `require('node:process')` 与全局 `process` 指向同一个只读冻结对象，包含：
 
-注意：Worker 线程不是强安全边界。当前方案重点是受控 API 面；extension 只能通过
-`IExtensionContext` 门面与基座交互。
+- `env`（Worker 启动时的环境变量快照，冻结对象）
+- `pid`、`platform`、`arch`、`version`、`versions`、`execPath`
+- `cwd()`、`nextTick()`、`hrtime()`、`hrtime.bigint()`、`uptime()`
 
-## 三、注册协议（contextCall）
+不提供 `exit`、`chdir`、`binding`、`mainModule`、`getBuiltinModule` 等控制或模块加载入口；环境变量可能包含敏感信息，不得打印到控制台或外发。
 
-`registerGame`、`registerModType`、`registerInstaller`、`registerAction` 等注册函数不是普通
-「调用主线程能力」，而是「把 extension 自己的能力登记给主线程」：
+### 明确禁止的模块与特性
 
-1. extension 在 Worker 内调用注册函数。
-2. Worker 把可序列化配置发给主线程，函数保存在 Worker 的 callback store，只给主线程一个 callback ref。
-3. 主线程注册同签名 proxy。
-4. 后续主线程调用 tester/installer/action 时，proxy 再 RPC 回 Worker 执行真实函数。
+- `electron` 及任意 `electron/*` 子路径；
+- `module`、`vm`、`worker_threads`、未列出的内置模块；
+- 任意外部 npm 包及相对/绝对文件路径 `require`（内部模块须由构建器打入单文件 CommonJS 产物）；
+- 动态 `import()`（未提供 loader）；
+- `globalThis.require`、`globalThis.module`、`globalThis.exports` 均被隐藏。
 
-因此注册的函数体始终留在 Worker 里，可以自由引用模块内状态。注意：
+> 注意：Worker 沙箱面向可信游戏适配器，定位是**故障隔离与宿主 API 解耦**，而非针对不可信代码的强安全沙箱。普通 Mod 内容仍应通过 installer `instructions` 交由 VFS 托管，不可直接用 `fs` 绕过 VFS 的冲突、回滚与卸载记录。
 
-- callback proxy 默认超时 10 分钟。
-- Worker 崩溃会 reject 当前 pending callback。
-- generation 或 appid 不匹配的迟到消息会被忽略。
-- 普通对象里的内部字段 `__sandboxCallbackRef` 会被序列化器丢弃，extension 无法伪造 callback ref。
+## RPC Proxy 与同步本地工具
 
-## 四、API Proxy
+- `context.api` 底层使用通用 RPC Proxy 记录属性路径并发往主线程白名单校验；**不要**对 `context.api.*` 使用展开运算符 `{ ...api }`、`Object.keys` 或 `JSON.stringify`。
+- 纯同步本地 override（不消耗 RPC）：`events`、`util.path`、`util.sanitizeFilename`、`util.pathPattern`、`util.console`。
+- 其余方法均经 RPC 返回 `Promise`。
 
-`context.api` 使用通用 RPC Proxy：运行时记录属性访问路径，调用时发给主线程解析。例如：
+## 日志、超时与热重载保活
 
-```ts
-await context.api.util.GameStoreHelper.findByAppId(appid)
-// 等价 RPC 路径：['util', 'GameStoreHelper', 'findByAppId']
-```
-
-- 主线程通过白名单解析路径，extension 只能调用白名单中最终为函数的节点。
-- 禁止路径片段：`__proto__`、`prototype`、`constructor`。
-- Proxy 表示远程能力引用，不表示本地数据对象：`{ ...context.api.util }`、`Object.keys(...)`、
-  `JSON.stringify(...)` 均不支持。
-
-## 五、本地工具 vs 远程调用
-
-大部分 `context.api` 方法走异步 RPC。少量纯同步工具在 Worker 本地实现：
-
-- `api.util.path`（Node path 封装）、`api.util.sanitizeFilename`、`api.util.pathPattern`
-- `api.events` / `api.emitAndAwait` / `api.onAsync`（扩展沙箱内的事件总线）
-- `api.util.fomod.resolveFileDependencies`（解析当前 extension bundle 内的文件依赖）
-
-其余（GameStoreHelper、steam、ui、fomod.requestStep/closeSession、fs、archive、fileParseApi、
-vfs、loadOrder）都通过主线程 broker 执行。
-
-## 六、开发者约束
-
-推荐：
-
-```ts
-const helper = context.api.util.GameStoreHelper
-const game = await helper.findByAppId(appid)
-```
-
-避免：
-
-```ts
-const helper = { ...context.api.util.GameStoreHelper }  // 不支持
-await context.api.fs.readFile('/tmp/a')                 // 不在白名单，不支持
-```
-
-所有需要主线程状态、文件系统、下载、VFS、Electron 的能力，都必须先设计成受控 API 再加入白名单。
+- **开发者控制台**：`context.api.util.console.log/warn/error` 与沙箱全局 `console` 共享日志流，自动展开对象与 `Error`（含 `stack`），超长输出截断至 1200 字符。
+- **回调耗时与超时**：单次扩展回调默认超时 **10 分钟**；耗时达到或超过 **200ms** 会在开发控制台打印慢回调告警。
+- **热重载排队与保活**：当扩展回调正在执行、或用户启动的外部 Mod 工具仍在运行（含 `afterRun` 阶段）时，SDK 会持有 Worker 引用计数，开发期热重载请求会自动排队直至空闲后再切换。

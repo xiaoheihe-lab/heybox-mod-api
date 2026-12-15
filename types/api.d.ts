@@ -1,12 +1,12 @@
 /**
- * 门面 API 域：IExtensionApi 及其工具子面（path / fs / archive / events / steam / ui）
+ * 门面 API 域：IExtensionApi 及其工具子面（path / fs / archive / fileParseApi / console / events / steam / ui）
  */
 import type { FomodExtensionApi } from './fomod'
 import type { IGameStoreHelper } from './game'
 import type { LoadOrderSnapshot } from './load-order'
 import type { IExtensionVfsApi } from './vfs'
 
-/** Extension API - Vortex 兼容接口（简化版） */
+/** Extension API - 路径处理工具（Worker 本地同步实现） */
 export interface IExtensionPathApi {
   sep: string
   join(...segments: unknown[]): string
@@ -16,8 +16,24 @@ export interface IExtensionPathApi {
   extname(filePath: unknown): string
 }
 
-export type ExtensionFsReadFileOptions = BufferEncoding | { encoding?: BufferEncoding | null } | null
-export type ExtensionFsReadFileResult = string | Buffer
+/** 与 Node `BufferEncoding` 兼容的文本编码联合类型（自包含，不依赖 `@types/node`） */
+export type ExtensionFsEncoding =
+  | 'ascii'
+  | 'utf8'
+  | 'utf-8'
+  | 'utf16le'
+  | 'utf-16le'
+  | 'ucs2'
+  | 'ucs-2'
+  | 'base64'
+  | 'base64url'
+  | 'latin1'
+  | 'binary'
+  | 'hex'
+
+export type ExtensionFsReadFileOptions = ExtensionFsEncoding | { encoding?: ExtensionFsEncoding | null } | null
+/** 读取结果：指定编码时返回 `string`，否则返回二进制字节（Node 运行时为 `Buffer`，兼容 `Uint8Array`） */
+export type ExtensionFsReadFileResult = string | Uint8Array
 
 /** fs.stat 的序列化结果 */
 export interface IExtensionFsStats {
@@ -30,7 +46,7 @@ export interface IExtensionFsStats {
   birthtimeMs: number
 }
 
-/** 受限文件系统读取接口（仅 stat/readdir/readFile；路径含 \0 会抛错） */
+/** 主线程代理文件系统只读接口（仅 stat/readdir/readFile；路径含 \0 会抛错） */
 export interface IExtensionFsApi {
   stat(filePath: unknown): Promise<IExtensionFsStats>
   readdir(filePath: unknown): Promise<string[]>
@@ -66,10 +82,22 @@ export interface IExtensionArchiveApi {
   listAsync(archivePath: unknown): Promise<IExtensionArchiveEntry[]>
 }
 
-/** 文件解析工具 */
+/** 文件解析与序列化工具（基于 xml2js） */
 export interface IExtensionFileParseApi {
   /** 将 XML 文本解析为普通对象 */
   parseXmlToObject(xml: unknown): Promise<Record<string, unknown>>
+  /** 将普通对象序列化为 UTF-8 XML 文本（含 XML 声明头） */
+  buildXmlFromObject(value: Record<string, unknown>): Promise<string>
+}
+
+/**
+ * 扩展开发者控制台日志输出接口（Worker 本地同步 override，与沙箱内全局 `console` 共用同一日志流）。
+ * 支持任意数量和类型参数（对象、数组、含 stack 的 Error 实例等）。
+ */
+export interface IExtensionConsoleApi {
+  log(...args: unknown[]): void
+  warn(...args: unknown[]): void
+  error(...args: unknown[]): void
 }
 
 export type ExtensionEventListener = (...args: any[]) => unknown
@@ -105,6 +133,48 @@ export interface IExtensionSteamEnsureLaunchOptionResult {
   entries: IExtensionSteamLaunchOptionsEntry[]
   updatedUserIds: string[]
   failures: IExtensionSteamLaunchOptionFailure[]
+}
+
+/** 交互式归档根目录选择（`type: 'archive_root_select'`）的目标落点选项 */
+export interface ArchiveRootTargetOption {
+  id: string
+  label: string
+  description?: string
+  /** 目标相对前缀（如 `''` 表示游戏根目录，`'Data'` 表示 `Data/`） */
+  destPrefix: string
+}
+
+/** 交互式归档根目录选择的结构校验标记（用于 UI 高亮提示所选起点是否包含预期目录或文件） */
+export interface ArchiveRootKnownMarkers {
+  folders?: string[]
+  extensions?: string[]
+  rootFilenames?: string[]
+}
+
+/** `api.util.ui.request` 内置交互式归档根目录与文件选择弹窗负载（`type: 'archive_root_select'`） */
+export interface ArchiveRootUiRequestPayload extends IExtensionUiRequestPayload {
+  type: 'archive_root_select'
+  description?: string
+  modName?: string
+  /** 压缩包内相对文件路径列表 */
+  files: string[]
+  /** 默认建议的归档起点目录前缀（空字符串表示压缩包根） */
+  suggestedPrefix?: string
+  /** 可选目标落点列表（如游戏根目录 / Data 目录） */
+  targets?: ArchiveRootTargetOption[]
+  defaultTargetId?: string
+  /** 可选结构校验标记 */
+  knownMarkers?: ArchiveRootKnownMarkers
+}
+
+/** `archive_root_select` 确认时 `response.payload` 的结构 */
+export interface ArchiveRootUiResponsePayload {
+  /** 用户最终选定的归档目录前缀（空字符串表示压缩包根） */
+  prefix: string
+  /** 用户选定的目标落点 ID（未传 `targets` 时默认为 `'gameRoot'`） */
+  targetId: string
+  /** 用户在归档树中勾选的最终文件相对路径列表 */
+  selectedFiles: string[]
 }
 
 /** ui.request 的弹窗请求负载；appid 由基座注入，extension 自报值不生效 */
@@ -145,8 +215,9 @@ export interface IExtensionUiRequestOptions {
 }
 
 /**
- * 受限门面：扩展只能调用此处声明的能力。
- * 除 events/path/sanitizeFilename/pathPattern 等本地工具外，其余方法走 RPC 由主线程白名单解析。
+ * 受限门面：扩展只能调用此处声明的宿主能力。
+ * 除 events / util.path / util.sanitizeFilename / util.pathPattern / util.console 等 Worker 本地工具外，
+ * 其余方法均走 RPC 由主线程白名单解析。
  */
 export interface IExtensionApi {
   /** 扩展沙箱内的本地事件总线 */
@@ -179,7 +250,7 @@ export interface IExtensionApi {
       launchClient(): Promise<IExtensionUiResponse>
     }
     ui: {
-      /** 向 Web 发起弹窗询问；需设置 timeoutMs 并处理 cancel/close/timeout */
+      /** 向 Web 发起弹窗询问（支持通用确认/单选/多选及内置 `archive_root_select`）；非交互批量流程中会以 `MOD_CONFIGURATION_REQUIRED` 拒绝 */
       request(payload: IExtensionUiRequestPayload, options?: IExtensionUiRequestOptions): Promise<IExtensionUiResponse>
       /** 只通知型 UI 事件，无响应 */
       notify(payload: IExtensionUiRequestPayload): void
@@ -192,10 +263,12 @@ export interface IExtensionApi {
     fileParseApi: IExtensionFileParseApi
     /** 清洗文件名：替换非法字符、去除尾部点号/空格、规避 Windows 保留设备名 */
     sanitizeFilename(name: unknown, fallback?: string): string
+    /** 向内置开发者控制台输出日志（同步本地 override，与全局 console 共享日志流） */
+    console: IExtensionConsoleApi
     /**
      * Vortex 常用的路径模板解析（最小实现：仅支持 {gamePath}）
      * @param game 至少需要包含 gamePath
-     * @param template 形如 \"{gamePath}/mods\"
+     * @param template 形如 `"{gamePath}/mods"`
      */
     pathPattern: (game: { gamePath?: string }, template: string) => string
   }

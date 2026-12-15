@@ -1,59 +1,43 @@
 # path 与 fs
 
-> 同步路径工具 + 受限只读文件系统。两者是 extension 处理本地路径与读取文件的唯一通道。
+> `api.util.path` 提供 Worker 本地同步路径运算；`api.util.fs` 提供主线程受限只读文件代理。
 
-## path
+::: tip 与 Node 内置 `fs` / `path` 的关系（SDK 1.19+）
+Worker 沙箱现已开放受控的 Node 内置 `node:fs`、`node:fs/promises`、`node:path`、`node:path/posix`、`node:path/win32`（详见 [Worker 沙箱与 Node 运行时](/guide/sandbox)）：
+- 简单只读探测或兼容旧扩展写法时，可继续使用 `api.util.path` 与 `api.util.fs`；
+- 在 `registerFileMerge`、`registerLoadOrder`、`registerModTool` 等场景需要读写游戏配置文件、流式解析二进制头时，可直接使用 `import fs from 'node:fs/promises'` 与 `import path from 'node:path'`。
+- 无论使用哪种方式，普通 Mod 资产文件仍应通过 installer `instructions` 交由 VFS 管理。
+:::
 
-`api.util.path` 是 Node `path` 的同步本地封装（纯本地实现，不走 RPC）：
-
-| 方法 | 说明 |
-| --- | --- |
-| sep | 平台路径分隔符 |
-| join(...segments) | 拼接路径 |
-| normalize(filePath) | 规范化路径 |
-| basename(filePath, ext?) | 取文件名 |
-| dirname(filePath) | 取目录名 |
-| extname(filePath) | 取扩展名 |
+## api.util.path（Worker 本地同步）
 
 ```ts
-const root = context.api.util.path.join(gamePath, REDMOD_METADATA)
-const ext = context.api.util.path.extname(root)
+sep: string
+join(...segments: unknown[]): string
+normalize(filePath: unknown): string
+basename(filePath: unknown, ext?: unknown): string
+dirname(filePath: unknown): string
+extname(filePath: unknown): string
 ```
 
-## fs
+所有方法在 Worker 本地同步执行，自动拦截含空字节 `\0` 的非法路径。
 
-`api.util.fs` 是受限**只读**文件接口：
+## api.util.fs（主线程只读 RPC）
 
 ```ts
 stat(filePath: unknown): Promise<IExtensionFsStats>
 readdir(filePath: unknown): Promise<string[]>
 readFile(filePath: unknown, options?: ExtensionFsReadFileOptions): Promise<ExtensionFsReadFileResult>
+statAsync(filePath: unknown): Promise<IExtensionFsStats>
+readdirAsync(filePath: unknown): Promise<string[]>
+readFileAsync(filePath: unknown, options?: ExtensionFsReadFileOptions): Promise<ExtensionFsReadFileResult>
 ```
 
-- `stat` 返回 [IExtensionFsStats](/reference/types/api#iextensionfsstats)：`{ isFile, isDirectory, isSymbolicLink, size, mtimeMs, ctimeMs, birthtimeMs }`。
-- `readFile` 的 `options` 为 [ExtensionFsReadFileOptions](/reference/types/api#extensionfsreadfileoptions)：
-  `BufferEncoding | { encoding? } | null`；返回 [ExtensionFsReadFileResult](/reference/types/api#extensionfsreadfileresult)（`string | Buffer`）。
-- `statAsync` / `readdirAsync` / `readFileAsync` 为同实现的历史别名。
-- 路径含 `\0` 会抛错；只能读，不能写文件。
-
-## 运行流程
-
-- `path` 系列在 Worker 本地同步执行，无主线程往返，可以放心在 getTargetPath 等同步函数内使用。
-- `fs` 系列经 RPC 到主线程，由受控的只读实现执行后返回序列化结果。
-
-## 意义
-
-沙箱隔离下 extension 没有 Node 的 `fs`/`path`，这两个门面是替代品：
-`path` 保证纯字符串运算零开销；`fs` 把文件读取限制在白名单语义内。
-
-## 应用场景
-
-- **游戏文件探测**：`stat` 判断前置工具是否已安装（如 REDmod 的 metadata 文件）。
-- **读配置文件**：`readFile(path, 'utf8')` 读游戏 ini / 清单。
-- **目录扫描**：`readdir` 枚举游戏 Mod 目录下的 pak。
+- 仅提供只读能力（`stat` / `readdir` / `readFile`），`*Async` 为同实现的历史别名。
+- 返回 `Buffer` 时，Worker 代理会自动将跨线程传输的 `Uint8Array` 还原为标准 `Buffer`。
+- 空路径或含 `\0` 会抛出 `Invalid extension fs path`。
 
 ## 相关类型
 
 - [IExtensionPathApi](/reference/types/api#iextensionpathapi)
-- [IExtensionFsApi](/reference/types/api#iextensionfsapi)
-- [IExtensionFsStats](/reference/types/api#iextensionfsstats)
+- [IExtensionFsApi](/reference/types/api#iextensionfsapi) / [IExtensionFsStats](/reference/types/api#iextensionfsstats)

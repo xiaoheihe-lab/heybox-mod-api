@@ -1,89 +1,43 @@
-# Steam 前置条件
+# Steam 前置条件（官方工具 / DLC）
 
-> 通过 `GameConfig.steamPrerequisites` 声明官方工具（如 REDmod DLC）是否已安装，
-> 由基座驱动检查与 UI 呈现。
+Steam 前置条件用于引导用户通过 Steam 安装游戏级官方工具、DLC 或运行库（例如 Cyberpunk 2077 的 REDmod DLC），区别于创意工坊前置 Mod（`EXTENSION_REQUIRED_MODS_MISSING`）。
 
-## 类型契约
+## 声明方式
 
-```ts
-interface SteamPrerequisiteRegistration {
-  id: string
-  steamAppId: number
-  presentation: SteamPrerequisitePresentation
-  check(context: SteamPrerequisiteCheckContext): boolean | Promise<boolean>
-}
-
-interface SteamPrerequisiteCheckContext {
-  appid: number
-  gameId: number
-  gamePath: string
-  reason: 'game-open' | 'manual-recheck' | 'view-enter'
-}
-
-interface SteamPrerequisitePresentation {
-  title: string
-  content: string
-  imageUrl?: string
-  installButtonText: string
-  openingText: string
-  openFailedText: string
-  recheckButtonText: string
-  checkingText: string
-  notFoundText: string
-  checkFailedText: string
-}
-```
-
-## 行为语义
-
-- `check` 返回 `true` 表示前置条件已安装；在三个时机触发：`game-open`（打开游戏页）、
-  `manual-recheck`（手动重新检查）、`view-enter`（进入视图）。
-- `presentation` 定义 UI 文案：安装按钮、打开 Steam 页、检查中、未找到、检查失败等各状态文本。
-- `steamAppId` 用于跳转 Steam 商店页。
-
-## 示例
+在 `context.registerGame({ steamPrerequisites })` 中声明：
 
 ```ts
-steamPrerequisites: [{
-  id: 'cyberpunk-redmod',
-  steamAppId: REDMOD_STEAM_APP_ID,
-  presentation: {
-    title: '安装 REDmod',
-    content: 'REDmod 是 Cyberpunk 2077 的免费官方 Mod 工具 DLC。',
-    installButtonText: '前往 Steam 安装',
-    openingText: '正在打开 Steam…',
-    openFailedText: '无法打开 Steam 商店页面，请稍后重试。',
-    recheckButtonText: '重新检查',
-    checkingText: '正在检查 REDmod…',
-    notFoundText: '暂未检测到 REDmod。',
-    checkFailedText: '检查 REDmod 时发生错误，请稍后重试。',
-  },
-  check: async ({ gamePath }) => {
-    const stat = await context.api.util.fs.stat(join(gamePath, REDMOD_METADATA))
-    return Boolean(stat?.isFile)
-  },
-}],
+context.registerGame({
+  id: 1091500,
+  queryPath: findGamePath,
+  steamPrerequisites: [
+    {
+      id: 'cyberpunk-redmod',
+      steamAppId: 2060310,
+      presentation: {
+        title: '需要安装 REDmod',
+        content: '请在 Steam 商店免费领取并安装 REDmod DLC。',
+        imageUrl: 'https://example.invalid/redmod.jpg', // 须使用 HTTPS
+        installButtonText: '前往 Steam 安装',
+        openingText: '正在打开 Steam...',
+        openFailedText: '无法拉起 Steam',
+        recheckButtonText: '已安装，重新检测',
+        checkingText: '检测中...',
+        notFoundText: '暂未检测到 REDmod',
+        checkFailedText: '检测失败',
+      },
+      // 可选：按当前已注册 Mod 清单决定本项是否适用（SDK 1.19+）
+      isRequired: ({ mods }) => Boolean(mods?.some((m) => m.metaInfo?.isRedmod)),
+      check: ({ gamePath }) => hasRedmodFiles(gamePath),
+    },
+  ],
+})
 ```
 
-## 相关 UI 类型
+## 触发时机与条件性前置（SDK 1.19+）
 
-基座侧使用的快照类型（extension 一般不直接构造）：
-
-```ts
-type SteamPrerequisiteStatus = 'installed' | 'missing' | 'error'
-
-interface SteamPrerequisiteUiItem {
-  id: string
-  steamAppId: number
-  storeUrl: string
-  presentation: SteamPrerequisitePresentation
-  status: SteamPrerequisiteStatus
-}
-
-interface SteamPrerequisiteSnapshot {
-  supported: boolean
-  appid: number
-  reason: SteamPrerequisiteCheckReason
-  prerequisites: SteamPrerequisiteUiItem[]
-}
-```
+- 检查原因 `reason` 支持：`'game-open'`、`'manual-recheck'`、`'view-enter'`、**`'mod-change'`**。
+- 上下文 `SteamPrerequisiteCheckContext` 携带 `{ appid, gameId, gamePath, reason, mods? }`，其中 `mods` 为当前全部已注册 Mod 快照（含已禁用 Mod）。
+- **`isRequired(context)`**：可选钩子，返回 `false` 时 UI 省略该项并跳过 `check`。当游戏声明了 `isRequired` 时，Mod 启用/禁用/卸载以及已禁用 FOMOD 重配置后，SDK 会自动使用最新库存以 `reason: 'mod-change'` 刷新检查。
+- 检查必须本地、只读且快速，且为**非阻塞提示**：缺失前置不会阻断或回滚 VFS 操作；真正调用官方工具前，适配器仍须二次校验可执行文件是否存在。
+- SDK 依据 `steamAppId` 自动构造受信任的 `steam://openurl/https://store.steampowered.com/app/{steamAppId}/`，扩展不可传入任意协议 URL。

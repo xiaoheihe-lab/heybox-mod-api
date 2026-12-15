@@ -2,13 +2,14 @@
  * FOMOD 安装器 UI 类型（extension 通过 context.api.util.fomod 与基座交互）
  */
 
-/** FOMOD 会话错误码 */
+/** FOMOD 会话错误码（非交互批量安装如合集安装时 `requestStep` 会以 `MOD_CONFIGURATION_REQUIRED` 拒绝） */
 export type FomodErrorCode =
   | 'FOMOD_INSTALL_CANCELLED'
   | 'FOMOD_INVALID_CONFIG'
   | 'FOMOD_UNSUPPORTED_FEATURE'
   | 'FOMOD_UI_TIMEOUT'
   | 'FOMOD_SESSION_BUSY'
+  | 'MOD_CONFIGURATION_REQUIRED'
 
 /** 组选择类型：SelectAny 任意、SelectAll 全选、SelectExactlyOne 恰好一个、SelectAtMostOne 至多一个、SelectAtLeastOne 至少一个 */
 export type FomodGroupType = 'SelectAny' | 'SelectAll' | 'SelectExactlyOne' | 'SelectAtMostOne' | 'SelectAtLeastOne'
@@ -84,7 +85,10 @@ export interface FomodExtensionApi {
   requestStep(payload: FomodStepRequest): Promise<FomodStepResponse>
   /** 结束当前 session（按 appid/sessionId 清理） */
   closeSession(payload: FomodSessionClosePayload): void | Promise<void>
-  /** 解析当前扩展 bundle 内文件的依赖状态（Active/Missing）；在 Worker 本地执行 */
+  /**
+   * 经主线程校验游戏根目录（`gamePath`）下指定相对路径的存在状态（`'Active' | 'Missing'`）；
+   * 禁止传入绝对路径或包含 `..` 越出游戏根目录的路径。
+   */
   resolveFileDependencies(paths: string[]): Promise<{ states: Record<string, 'Active' | 'Missing'> }>
 }
 

@@ -22,7 +22,7 @@ request(
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| type | `string` | 弹窗类型（如 `'mod_choice'`） |
+| type | `string` | 弹窗类型（如通用 `'mod_choice'`，或内置归档树选根 `'archive_root_select'`） |
 | title / content | `string` | 标题与内容 |
 | choices | 数组 | 可选项 `{ id, text, value?, disabled?, ... }`；不传则为普通确认框 |
 | confirm / cancel | 对象 | 按钮文案、类型、是否可见 |
@@ -56,13 +56,23 @@ notify(payload: IExtensionUiRequestPayload): void
 - **风险确认**：覆盖已有文件前弹确认框。
 - **进度提示**：用 `notify` 单向提示「正在生成入口文件」。
 
+## 内置弹窗：`archive_root_select`（v1.25 新增）
+
+当 `payload.type === 'archive_root_select'` 时，Mod 管理器会弹出内置的**交互式归档目录根与文件多选弹窗**（见 [ArchiveRootUiRequestPayload](/reference/types/api#archiverootuirequestpayload)）：
+
+- 传入 `files`、可选 `suggestedPrefix`、`targets`（如游戏根目录 / `Data` 目录）、`defaultTargetId`、`knownMarkers`（目录/后缀/根文件名标记，用于高亮校验状态）。
+- 用户确认后返回 `confirmed: true`，`response.payload` 为 [ArchiveRootUiResponsePayload](/reference/types/api#archiverootuiresponsepayload)：`{ prefix, targetId, selectedFiles }`。
+- 安装器可将确认结果通过 `{ type: 'attribute', key: 'archiveRoot', value }` 持久化，后续启用时基座会经 `options.storedArchiveRoot` 注入以便静默复用；用户取消时应抛出 `code: 'ARCHIVE_ROOT_CANCELLED'`。
+
 ## 注意
 
 - 在 installer/tester 中等待 UI 会占用沙箱 callback，务必设置 `timeoutMs` 并处理 cancel/close/timeout。
+- 在合集/批量安装等非交互流程中，`request()` 会直接以 `code: 'MOD_CONFIGURATION_REQUIRED'` 拒绝，安装器应直接向上透传。
 - 单选结果的典型读取：`response.payload?.choiceId`。
 
 ## 相关类型
 
 - [IExtensionUiRequestPayload](/reference/types/api#iextensionuirequestpayload)
+- [ArchiveRootUiRequestPayload](/reference/types/api#archiverootuirequestpayload) / [ArchiveRootUiResponsePayload](/reference/types/api#archiverootuiresponsepayload)
 - [IExtensionUiResponse](/reference/types/api#iextensionuiresponse)
 - [IExtensionUiRequestOptions](/reference/types/api#iextensionuirequestoptions)

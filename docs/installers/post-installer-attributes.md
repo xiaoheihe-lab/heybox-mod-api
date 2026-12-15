@@ -1,58 +1,23 @@
-# Post-installer 属性抽取
+# Post-Installer 属性抽取
 
-> 定位：`registerPostInstallerAttributeExtractor` 让扩展从**最终会被部署的文件集合**派生 Mod 持久属性。
-> 面向交互式/条件式 installer（如 FOMOD），因为仅凭压缩包整体检查无法确定被选中的文件。
-
-```ts
-context.registerPostInstallerAttributeExtractor(100, async (result) => ({
-  selectedFeatureMetadata: await inspect(result.instructions, result.stagingPath),
-}))
-```
-
-## 类型契约
+`context.registerPostInstallerAttributeExtractor(priority, extractor)` 在匹配 installer 返回且 SDK 完成 ModType 目标路径路由后、VFS 实际落盘**之前**运行，用于根据最终被选中的文件集合（尤其是 FOMOD 交互式安装结果）推导持久化 Mod 元数据。
 
 ```ts
-type PostInstallerAttributeExtractor = (
-  context: PostInstallerAttributeContext
-) => Record<string, unknown> | Promise<Record<string, unknown>>
-
-interface PostInstallerAttributeContext {
-  appid: number
-  gameId: number
-  modKey: string
-  installerTypeId: string
-  modTypeId: string
-  stagingPath: string                 // 解压后的暂存目录
-  archiveFiles: readonly string[]
-  instructions: readonly FinalFileInstruction[]   // 不可变 copy/generatefile 视图
-}
-```
-
-## 执行时机与顺序
-
-- 在 installer 返回、SDK 解析完 Mod-type 目的地**之后**、VFS 执行之前运行。
-- 按 priority 降序执行，再按注册顺序；**第一个声明某 key 的抽取器拥有该 key**。
-- 返回值必须是 JSON 兼容值。
-- 保留字段：`fomod` 与 `heyboxModType` 由 installer 和 SDK 持有，抽取器不能写。
-- installer 显式返回的属性也保留对自身 key 的所有权；抽取器只能补充，不能替换。
-
-## 约束（红线）
-
-抽取器必须**确定性且无副作用**：
-
-- 可以读取 `stagingPath` 下被选中的源文件。
-- 不能写游戏文件、不能启动工具、不能向用户发起另一个问题、不能凭压缩包内所有文件推断选择。
-- 抽取器出错会在 VFS 执行前终止，错误以结构化字段传播。
-
-## 典型用途
-
-FOMOD 选择的 pak 列表 → 写进 Mod 属性，供后续 load order / 展示使用：
-
-```ts
-context.registerPostInstallerAttributeExtractor(100, (result) => {
-  const pakFiles = result.instructions
-    .filter((i) => i.type === 'copy' && isPakDestination(i.destination))
-    .map((i) => baseName(i.destination))
-  return { [PAK_ATTRIBUTE]: [...new Set(pakFiles)] }
+context.registerPostInstallerAttributeExtractor(100, async (ctx) => {
+  // ctx.gamePath：已知游戏根目录；ctx.mod：{ modKey, name, version }
+  // ctx.instructions：仅含 copy 与 generatefile 的只读视图
+  return {
+    selectedPlugins: ctx.instructions
+      .filter((item) => item.type === 'copy' && item.destination.toLowerCase().endsWith('.esp'))
+      .map((item) => item.destination),
+  }
 })
 ```
+
+## 约束与语义
+
+- `ctx.gamePath` 与 `ctx.mod` 由 SDK 注入；经 ModType 路由后 `destination` 可能是绝对路径，需要游戏相对路径时应先验证其位于 `ctx.gamePath` 内再裁剪。
+- 按 `priority` 降序、同优先级按注册顺序执行；**先声明的 key 归先声明者所有**，且不可覆盖 installer 通过 `attribute` 指令显式返回的同名 key。
+- 返回值必须为 JSON 兼容普通对象（非数组、无循环引用、非类实例）；`fomod` 与 `heyboxModType` 为保留字段。
+- 冲突预览、直接启用、FOMOD 静默复用与重配置共用同一抽取阶段；抽取器抛错会在 VFS 执行前中止并向上传递结构化错误。
+- 抽取器必须**确定且无副作用**：允许读取 `stagingPath` 下的源文件，禁止写游戏目录、启动外部工具或弹窗询问用户。

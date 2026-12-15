@@ -1,127 +1,24 @@
 # IExtensionContext 门面
 
-> 受限门面：扩展只能调用此处声明的能力，禁止访问 ExtensionManager / HeyboxModManager。
-> 每个注册函数的函数体留在 Worker 沙箱内，由主线程通过 callback proxy 调用。
+扩展入口签名：`export default function main(context: IExtensionContext): void | Promise<void>`。
 
-## 生命周期注册
+`context` 提供的全部能力（12 个注册/兼容方法 + `api` 工具面）：
 
-### registerGame
+| 方法 | 作用 |
+| --- | --- |
+| `registerGame(config)` | 注册当前扩展负责的游戏（`queryPath`、`externalRoots`、`steamPrerequisites`、`localModFeatures`）；**必须最先调用** |
+| `registerModType(...)` | 声明 Mod 类型与目标路径模板（支持 Vortex 六参重载与旧式三参重载） |
+| `registerInstaller(typeId, priority, test, install)` | 声明某 `modType` 的安装匹配器与指令生成器 |
+| `registerAttributeExtractor(priority, extractor)` | Vortex 风格属性抽取器 |
+| `registerPostInstallerAttributeExtractor(priority, extractor)` | 在安装指令生成且完成 ModType 路由后、VFS 落地前提取持久化属性 |
+| `registerManagedDeploymentHook(phase, options, callback)` | 托管部署生命周期钩子：`beforeEnable`/`beforeDisable`/`beforeUninstall`（失败中止）与 `afterEnable`/`afterDisable`/`afterUninstall`（best-effort） |
+| `registerLoadOrder(options)` | 注册游戏级加载顺序 provider（支持独立开关、外部/锁定条目、槽位/标签/告警与工具栏动作） |
+| `registerFileMerge(options)` | 注册文本文件聚合器（在 enable / disable / 排序后原子合并共享文本文件） |
+| `registerModTool(options)` | 注册外部 Mod 工具（支持运行互斥、结果钩子与免 VFS 直接安装包） |
+| `registerRequiredModTools(toolIds)` | 将指定外部工具声明为游戏必需前置工具 |
+| `registerExtensionAction(gameId, actionName, callback)` | 注册可供 Web 侧或 LoadOrder 工具栏调用的扩展动作 |
+| `registerAction(...)` | Vortex UI 兼容占位签名（不进入 Web 可调用动作表） |
+| `once(fn)` | 兼容旧扩展的立即执行一次 helper（已弃用） |
+| `api` | `IExtensionApi` 工具门面 |
 
-```ts
-registerGame(config: GameConfig): void
-```
-
-注册扩展负责的游戏，`main` 中最先调用。详见 [GameConfig 游戏注册](../game/game-config.md)。
-
-### registerModType
-
-```ts
-// 简式：为特定游戏声明 Mod 类型
-registerModType(gameId: number, typeId: string, rule: ModTypeRule): void
-
-// Vortex 风格：声明目标路径与文件判定
-registerModType(
-  typeId: string,
-  priority: number,
-  isSupported: (gameId: number | string) => boolean,
-  getTargetPath: (game: { gamePath?: string }) => string,
-  test: (...args: unknown[]) => boolean | Promise<boolean>,
-  options?: VortexRegisterModTypeOptions,
-): void
-```
-
-- `priority` 数值越大越优先。
-- `getTargetPath` 返回目标路径模板，支持 `{gamePath}` 占位符。
-- `options.name` 为显示名。
-
-### registerInstaller
-
-```ts
-registerInstaller(typeId: string, priority: number, test: InstallerTest, install: InstallerInstall): void
-```
-
-与同 `typeId` 的 modType 绑定。启用 Mod 时基座按 priority 依次调用 `test(files, gameId)`，
-第一个命中的 installer 的 `install(...)` 生成安装指令。详见
-[ModType 与 installer](../installers/installer-and-modtype.md)。
-
-## 属性与钩子
-
-### registerAttributeExtractor
-
-```ts
-registerAttributeExtractor(priority: number, extractor: AttributeExtractor): void
-```
-
-Vortex 风格：从 `(modInfo, modPath)` 抽取属性，结果合并进 Mod 属性。
-
-### registerPostInstallerAttributeExtractor
-
-```ts
-registerPostInstallerAttributeExtractor(priority: number, extractor: PostInstallerAttributeExtractor): void
-```
-
-在 installer 返回、VFS 执行前运行，从最终选中的文件集合产出 Mod 属性。详见
-[Post-installer 属性抽取](../installers/post-installer-attributes.md)。
-
-### registerManagedDeploymentHook
-
-```ts
-registerManagedDeploymentHook(
-  phase: 'afterEnable' | 'afterDisable' | 'afterUninstall',
-  options: { modType?: string },
-  callback: (payload: Record<string, unknown>) => unknown | Promise<unknown>,
-): void
-```
-
-托管部署生命周期钩子。`options.modType` 可限定只处理指定类型；回调失败会中断对应阶段。
-
-### registerLoadOrder
-
-```ts
-registerLoadOrder(options: LoadOrderRegistration): void
-```
-
-注册加载顺序 provider，详见 [加载顺序 Load Order](../vfs/load-order.md)。
-
-## 动作与兼容
-
-### registerExtensionAction
-
-```ts
-registerExtensionAction(gameId: number | string, actionName: string, callback: (...args: unknown[]) => unknown): void
-```
-
-注册一个可由 Web 侧按名称调用的扩展动作（如「部署加载顺序」按钮）。
-
-### registerAction
-
-```ts
-registerAction(
-  group: string,
-  position: number,
-  iconOrComponent: string | unknown,
-  props: Record<string, unknown>,
-  titleOrProps?: string | VortexActionPropsCallback,
-  actionOrCondition?: VortexActionCallback,
-  condition?: VortexActionCondition,
-): void
-```
-
-> ⚠️ 当前 SDK 仅为 Vortex 兼容**保留签名**，不会注册进 Web 可调用的动作表。
-> 需要 Web 可调用时请使用 `registerExtensionAction`。
-
-### once
-
-```ts
-once(fn: () => void): void
-```
-
-立即执行一次 `fn`，兼容部分 extension 的初始化习惯。已标记 `@deprecated`，建议在扩展内自行控制初始化时机。
-
-### api
-
-```ts
-api: IExtensionApi
-```
-
-受限宿主能力面，见 [context.api 工具面](extension-api.md)。
+> 除 `registerGame` 外，其他注册方法均须在 `registerGame` 之后调用，否则主线程会因找不到 `GameContext` 而抛错。

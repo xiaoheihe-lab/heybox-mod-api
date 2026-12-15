@@ -44,7 +44,7 @@ list(archivePath: unknown): Promise<IExtensionArchiveEntry[]>
 
 ## 意义
 
-extension 无法访问 Node 解压能力，`archive` 是「读取压缩包内容」的受控出口，且带路径穿越与加密防护。
+`archive` 统一封装了主线程内置的 zip / rar / 7z 解压与列目录引擎（yauzl / node-unrar-js / 7z-wasm），扩展无需自行打包压缩库，且自带路径穿越防护与加密归档拦截。
 
 ## 应用场景
 
