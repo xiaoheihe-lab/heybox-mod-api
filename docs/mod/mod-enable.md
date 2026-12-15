@@ -1,63 +1,16 @@
-# Enable 时序
+# Enable 启用时序
 
-> 术语说明：**install** 是历史命名，容易与「ingest 建档索引」混淆；
-> **enable** 是推荐用词，表示「将 Mod 部署到游戏目录并生效」。
+启用一个走适配器路线的本地 Mod 时，基座按以下顺序编排（运行中若存在活跃外部 Mod 工具则先被 `MOD_TOOL_BUSY` 拒绝）：
 
-## 核心定位
-
-`enableLocalMod` 是 Extension（沙箱逻辑）与基座执行层之间的桥梁：取得文件清单，
-交给 Extension 判定与生成指令，最后把指令交回基座统一落地。
-
-架构铁律：
-
-1. 基座负责协调与落地，extension 只产出指令。
-2. 指令序列只作为局部变量流转，extension 不直接写游戏目录。
-
-## 流转
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Web as Web 界面
-    participant GC as 基座（GameContext）
-    participant Ext as 你的 extension
-
-    Web->>GC: enableLocalMod(modKey)
-    GC->>GC: 取得该 Mod 的文件清单
-    GC->>Ext: 按 priority 依次调用各 installer.test(files, gameId)
-    Ext-->>GC: 第一个命中者
-    GC->>Ext: 命中 installer.install(files, destinationPath?, options)
-    Ext-->>GC: instructions[]（copy / generatefile / attribute）
-    GC->>GC: 按 priority 执行 postInstallerAttributeExtractor
-    GC->>GC: 执行落地（基座统一处理，可回滚）
-    GC->>Ext: 托管部署钩子 afterEnable（若注册）
-    GC->>Ext: load order reconcile（若注册 provider）
-    GC-->>Web: 完成
-```
-
-## 各阶段细节
-
-### 1. 获取文件清单
-
-基座从已建档的 Mod 数据中取出压缩包内相对路径列表，组装上下文。
-
-### 2. 匹配 tester
-
-按 priority 遍历已注册 ModType 的 tester；都未命中时抛「未知的 Mod 格式」异常。
-
-### 3. 生成部署指令
-
-命中规则的 installer 生成 `instructions`。当前支持 `copy` / `generatefile` / `attribute`。
-
-### 4. 基座执行
-
-- 指令交给基座统一落地：`copy` 按源文件落地，`generatefile` 生成新文件，
-  `attribute` 写入元数据。
-- 首次覆盖的目标位置会保留原文件，保证禁用/回滚可恢复。
-- 落地与记账完成后保存部署痕迹，供 disable 阶段使用。
-
-## 冲突预检
-
-Web 侧「忽略冲突并继续」通过 `DeploymentOptions.ignoreConflict` 跳过启用前冲突预检，
-直接覆盖落地。基座对冲突预览、直接启用、静默 FOMOD 复用、FOMOD 重配置运行同一套
-属性抽取阶段，预览与启用不会观察到不同的选择结果。
+1. **读取文件清单与选择 ModType / Installer**：按 `priority` 降序调用 `test(files, gameId)`，命中第一个支持的 installer。
+2. **执行 `install(files, stagingPath, options)`**：注入 `options.mod`、`sourcePathByFile`、`fomod`、`storedArchiveRoot`、`conflictStrategy` 等上下文，产出 `instructions[]`（用户取消交互配置时可抛出 `FOMOD_INSTALL_CANCELLED` / `ARCHIVE_ROOT_CANCELLED` / `MOD_INSTALL_CANCELLED`）。
+3. **路由与安全检查**：将相对 `destination` 拼接到 `ModType.targetPathResolved`，对游戏目录外目标路径执行 `externalRoots` 与系统敏感路径安全守卫。
+4. **Post-Installer 属性抽取**：按 `priority` 降序执行已注册的 `PostInstallerAttributeExtractor`。
+5. **冲突预检与共存策略**：检查目标文件栈冲突（除非 `ignoreConflict`、`conflictStrategy` 共存策略或指令显式声明 `conflictPolicy: 'overwrite'`）；指定 `conflictStrategy: 'prefer_new' | 'prefer_existing'` 时会自动记录文件覆盖优先级并按规则共存落盘。
+6. **执行 `beforeEnable` 托管钩子**（SDK 1.19+）：在写盘前执行，**任意回调抛错都会中止启用**。
+7. **VFS 事务落盘与 FileMerge 聚合**：
+   - 普通文件通过硬链接（非 NTFS 或 `EISDIR` 时自动回退为文件复制 `copy` 模式）落盘并备份首次覆盖的原始文件。
+   - 命中 `registerFileMerge` 的目标文件由 SDK 隔离原始贡献并调用 `merge({ reason: 'enable', ... })`，以临时文件原子替换落盘。
+   - 写入持久化 `attribute` 与 Manifest 状态栈。
+8. **执行 `afterEnable` 托管钩子**：best-effort 语义（失败仅记录警告，不回滚已完成 VFS 变更），payload 携带 `appid`、`gameId`、`gamePath`、`modKey`、`modType`、`mod`。
+9. **条件性 Steam 前置与 LoadOrder Reconcile**：若声明了条件性 `steamPrerequisites.isRequired`，刷新并推送 `mod-change` 快照；若涉及某个 `LoadOrderProvider`，在同一串行队列中自动 reconcile 并部署。

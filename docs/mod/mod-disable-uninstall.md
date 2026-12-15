@@ -1,39 +1,23 @@
-# Disable 与 Uninstall
+# Disable 与 Uninstall 时序
 
-> 关键差异：**disable 不调用 extension**，只按 enable 阶段留下的部署痕迹回滚；
-> **uninstall** 才注销资产并释放占用。
+## 禁用（Disable）
 
-## 触发阶段与钩子
+禁用**不会再次调用 installer**，而是依据 enable 阶段在 Manifest 中记录的 `appliedFiles` 与文件状态栈精确回滚（若当前有运行中的外部 Mod 工具会被 `MOD_TOOL_BUSY` 拒绝）：
 
-```mermaid
-flowchart LR
-    A[enable 落地完成] --> B[afterEnable]
-    C[disable 回滚完成] --> D[afterDisable]
-    E[uninstall 完成] --> F[afterUninstall]
-```
+1. **执行 `beforeDisable` 托管钩子**（SDK 1.19+）：在 VFS 回滚文件前执行，抛错中止禁用。
+2. **VFS 回滚与 FileMerge 重算**：
+   - 普通文件从状态栈移除该 Mod 层；若其位于栈顶则恢复下一层 Mod 文件或原版备份，无剩余层时删除该文件并清理空目录。
+   - 命中 `registerFileMerge` 的目标文件（即使该 Mod 不在栈顶！）会移除其原始贡献，并用剩余贡献重新调用 `merge({ reason: 'disable', ... })` 原子覆写；当全部 Mod 贡献移除后恢复原版基线（含之前通过 `baseData` 保存的玩家修改）。
+3. **执行 `afterDisable` 托管钩子**：best-effort 语义，不回滚 VFS。
+4. **条件性 Steam 前置刷新与 LoadOrder Reconcile**：禁用条目在 LoadOrder 中保留位置，`enabled` 同步为 `false`。
 
-`registerManagedDeploymentHook(phase, { modType? }, callback)` 在以上节点触发；`modType`
-可限定只处理指定类型。回调失败会中断对应阶段。
+## 卸载（Uninstall）
 
-## disable 语义
+卸载先执行禁用（若当前仍处于启用状态），再注销该 Mod 的 VFS 注册记录与 HashPool 引用计数：
 
-1. 依据该 mod 的部署痕迹（enable 阶段记录的落地清单）逐目标路径回滚。
-2. 针对每个目标位置：
-   - **未部署过**：跳过。
-   - **被其他 Mod 覆盖**：只摘除本 Mod 的记录，不动物理文件。
-   - **由本 Mod 持有**：恢复上一层状态（其他 Mod 或原版文件）；无上一层时移除目标文件。
-3. 部署痕迹不清空：保留用于审计、后续删除流程与再次启用。
+1. **执行 `beforeUninstall` 托管钩子**（SDK 1.19+）：受管理卸载前执行，抛错中止卸载。
+2. **释放资产与 Manifest 注销**。
+3. **执行 `afterUninstall` 托管钩子**：best-effort 语义，`payload.mod` 提供卸载前捕获的快照。
+4. **条件性 Steam 前置刷新与 LoadOrder Reconcile**：从加载顺序中移除已卸载 Mod 对应的条目。
 
-## uninstall 语义
-
-1. 释放该 Mod 占用的资产（未被其他 Mod 引用的资产才会被物理删除）。
-2. 注销该 Mod 的注册条目。
-3. 清理残留的部署记录。
-
-## 生命周期小结
-
-| 阶段 | 扩展参与 | 资产状态 |
-| --- | --- | --- |
-| enable | installer.test / install、post-installer 抽取、afterEnable 钩子 | 落地 + 记账 |
-| disable | 仅 afterDisable 钩子（installer 不再调用） | 回滚，资产保留 |
-| uninstall | 仅 afterUninstall 钩子 | 注销条目，释放资产 |
+> 注：直装路线（`installationMethod = 1`）、手动路线（`installationMethod = 3`）及紧急强制清理不触发受管理部署钩子。

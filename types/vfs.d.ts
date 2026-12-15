@@ -1,6 +1,18 @@
 /**
- * 托管部署域：ManagedDeploymentMutation 事务式部署变更
+ * 托管部署域：ManagedDeploymentMutation 事务式部署变更、文件覆盖共存策略与受管理生命周期钩子
  */
+import type { LoadOrderModSnapshot } from './load-order'
+
+/** 文件覆盖共存策略：`prefer_new` 新模组覆盖胜出并记录优先级；`prefer_existing` 保留旧模组文件并记录优先级共存 */
+export type FileOverrideConflictStrategy = 'prefer_new' | 'prefer_existing'
+
+/** 文件覆盖规则（持久化在 manifest 中）：无环全序 + 可选单文件指定胜出方 */
+export type FileOverrideRules = {
+  /** 从低优先级到高优先级排列的 modKey（越靠后越优先、胜出覆盖） */
+  modPriority: string[]
+  /** 单文件级别的胜出方覆盖：targetPath -> winning modKey（优先级高于 modPriority） */
+  fileWinners: Record<string, string>
+}
 
 /** 一条已部署文件记录；targetPath 相对游戏根目录 */
 export type ManagedDeploymentEntry = {
@@ -86,8 +98,30 @@ export type ManagedDeploymentMutation = ManagedDeploymentMutationSnapshot & {
   warn(message: string, details?: Record<string, unknown>): void
 }
 
-/** 托管部署钩子触发阶段 */
-export type ManagedDeploymentHookPhase = 'afterEnable' | 'afterDisable' | 'afterUninstall'
+/**
+ * 托管部署钩子触发阶段：
+ * - `beforeEnable` / `beforeDisable` / `beforeUninstall`：在 VFS 写文件前执行，抛错会中止本次受管理操作；
+ * - `afterEnable` / `afterDisable` / `afterUninstall`：在 VFS 完成后执行，保持 best-effort 语义（失败仅记警告，不回滚 VFS）。
+ */
+export type ManagedDeploymentHookPhase =
+  | 'beforeEnable'
+  | 'beforeDisable'
+  | 'beforeUninstall'
+  | 'afterEnable'
+  | 'afterDisable'
+  | 'afterUninstall'
+
+/** 传给 `registerManagedDeploymentHook` 回调的负载 */
+export interface ManagedDeploymentHookPayload {
+  appid?: number
+  gameId?: number
+  gamePath: string
+  modKey: string
+  modType: string
+  /** 目标 Mod 的库存快照（卸载后可从变更前快照读取） */
+  mod?: LoadOrderModSnapshot
+  [key: string]: unknown
+}
 
 /** 托管部署变更入口 */
 export interface IExtensionVfsApi {

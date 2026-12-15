@@ -1,61 +1,38 @@
-# game 游戏注册域
+# game 类型参考
 
-> 定义位置：`types/game.d.ts`。游戏注册相关类型。
+对应源文件：`types/game.d.ts`。
 
 ## SteamGameInfo
 
 ```ts
-interface SteamGameInfo {
+export interface SteamGameInfo {
   appid: number
   folder_path: string
 }
 ```
 
-Steam 游戏信息：appid 与安装目录。`GameStoreHelper.getGameInfoByAppid` 的返回值。
-
 ## IGameStoreHelper
 
 ```ts
-interface IGameStoreHelper {
+export interface IGameStoreHelper {
   findByAppId(appId: number | string | Array<number | string>): Promise<{ gamePath: string } | null>
-  getGameInfoByAppid(appid: number): SteamGameInfo | undefined
+  getGameInfoByAppid(appid: number): SteamGameInfo | undefined | Promise<SteamGameInfo | undefined>
   initialize(): Promise<void>
   refreshStore(): Promise<void>
 }
 ```
 
-Steam 游戏商店辅助工具。实例位于 `api.util.GameStoreHelper`。
-
-| 方法 | 说明 |
-| --- | --- |
-| findByAppId | 按 appid 查找游戏安装路径；内部自动初始化并刷新，未找到返回 null |
-| getGameInfoByAppid | 同步读取缓存信息 |
-| initialize | 初始化商店数据 |
-| refreshStore | 刷新商店数据 |
-
-## LocalModMarkType
-
-```ts
-type LocalModMarkType = 'prerequisite' | 'warning' | 'danger' | 'success'
-```
-
-标记类型：`prerequisite` 前置、`warning` 警告、`danger` 危险、`success` 成功。
-
-## LocalModMark
-
-```ts
-interface LocalModMark {
-  type: LocalModMarkType
-  label: string
-}
-```
-
-本地 Mod 列表中的标记（如「前置模组」）。
-
 ## LocalModFeature
 
 ```ts
-interface LocalModFeature {
+export type LocalModMarkType = 'prerequisite' | 'warning' | 'danger' | 'success'
+
+export interface LocalModMark {
+  type: LocalModMarkType
+  label: string
+}
+
+export interface LocalModFeature {
   modId: number
   pinned?: boolean
   marked?: boolean
@@ -63,19 +40,53 @@ interface LocalModFeature {
 }
 ```
 
-本地 Mod 列表的 extension 声明条目；重复 modId 以后声明为准。
+## ExternalInstallRootKind
+
+```ts
+export type ExternalInstallRootKind =
+  | 'documents'
+  | 'myGames'
+  | 'savedGames'
+  | 'localAppData'
+  | 'appData'
+```
+
+## ExternalInstallRootDeclaration
+
+```ts
+export interface ExternalInstallRootDeclaration {
+  id?: string
+  label?: string
+  root: ExternalInstallRootKind
+  /** 相对该用户根目录的安全子目录路径（例如 'Fallout4'） */
+  subPath: string
+}
+```
+
+## AllowedInstallRoot
+
+```ts
+export interface AllowedInstallRoot {
+  id: string
+  kind: 'game' | ExternalInstallRootKind
+  label: string
+  tokenPrefix: string
+  absolutePath: string
+  external: boolean
+  allowRootItself: boolean
+  declared?: boolean
+}
+```
 
 ## GameConfig
 
 ```ts
-interface GameConfig {
+export interface GameConfig {
   id?: number | string | 'default'
   queryPath: () => string | undefined | Promise<string | undefined>
   steamPrerequisites?: SteamPrerequisiteRegistration[]
   localModFeatures?: LocalModFeature[]
+  externalRoots?: ExternalInstallRootDeclaration[]
   [key: string]: unknown
 }
 ```
-
-游戏基础描述；id 缺省时由加载流程注入为当前 appid。用法见
-[registerGame](/reference/context/registerGame)。

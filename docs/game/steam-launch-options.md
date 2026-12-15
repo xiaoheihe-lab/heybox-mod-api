@@ -1,45 +1,17 @@
 # Steam 启动参数
 
-> 启动参数按「Steam 用户」维度存储（localconfig.vdf），每个用户一条记录。
-
-## 类型契约
+`context.api.util.steam` 提供按本地所有 Steam 用户（`userdata/<userId>/config/localconfig.vdf`）读写指定 `appId` 启动参数的能力：
 
 ```ts
-interface IExtensionSteamLaunchOptionsEntry {
-  userId: string
-  localConfigPath: string
-  launchOptions: string
-}
-
-interface IExtensionSteamLaunchOptionFailure {
-  userId: string
-  localConfigPath: string
-  message: string
-}
-
-interface IExtensionSteamEnsureLaunchOptionResult {
-  entries: IExtensionSteamLaunchOptionsEntry[]
-  updatedUserIds: string[]
-  failures: IExtensionSteamLaunchOptionFailure[]
-}
+const entries = await context.api.util.steam.getLaunchOptions(1091500)
+const result = await context.api.util.steam.ensureLaunchOptionArgument(1091500, '-modded')
+await context.api.util.steam.setLaunchOptions(1091500, '-modded -skipStartScreen')
+await context.api.util.steam.clearLaunchOptions(1091500)
+await context.api.util.steam.launchClient()
 ```
 
-## API 行为
+## 注意事项
 
-| 方法 | 行为 |
-| --- | --- |
-| `getLaunchOptions(appId)` | 读取所有 Steam 用户针对该游戏的启动参数，返回条目数组 |
-| `setLaunchOptions(appId, options)` | 写入该游戏在所有用户下的启动参数，返回写入后的条目数组 |
-| `ensureLaunchOptionArgument(appId, argument)` | 对所有**缺失该参数**的用户追加写入；已存在的用户不动 |
-| `clearLaunchOptions(appId)` | 清空该游戏在所有用户下的启动参数 |
-| `launchClient()` | 请求 Mod 管理器 UI 拉起 Steam 客户端 |
-
-## ensure 语义
-
-`ensureLaunchOptionArgument` 是幂等的「确保参数存在」操作：
-
-- 返回值 `entries`：写入后的全部条目。
-- `updatedUserIds`：本次实际被更新的用户。
-- `failures`：读写失败的用户及错误信息（单个用户失败不中断其他用户）。
-
-典型用途：为特定 Mod 环境（如 REDmod）确保 `-modded` 之类的启动参数在所有用户配置中存在。
+- 推荐使用幂等的 `ensureLaunchOptionArgument(appId, argument)`：它解析引号并按词元不区分大小写检查参数是否已存在，缺失时原地增量修改 `localconfig.vdf` 并读回验证，返回 `{ entries, updatedUserIds, failures }`。
+- `argument` 必须是非空、不含空白字符/引号/控制字符的单个参数，否则会抛出 `TypeError`。
+- `setLaunchOptions` / `clearLaunchOptions` 会覆盖或清空所有本地 Steam 用户的启动参数，慎用以避免误删玩家自定义启动项。

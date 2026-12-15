@@ -1,6 +1,6 @@
 # registerExtensionAction
 
-> 注册一个可由 Web 侧按名称调用的扩展动作：把扩展内的某个操作暴露成按钮/接口。
+> 注册一个可供 Web 侧（经 `callExtensionAction`）或 [LoadOrder 工具栏按钮](/reference/context/registerLoadOrder) 按名称调用的扩展自定义动作。
 
 ## 签名
 
@@ -16,30 +16,39 @@ registerExtensionAction(
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| gameId | `number \| string` | 归属游戏 |
-| actionName | `string` | 动作名，Web 按此名称调用 |
-| callback | `(...args) => unknown` | 动作实现；函数体留在 Worker 内 |
+| `gameId` | `number \| string` | 归属游戏 ID |
+| `actionName` | `string` | 动作名称（同游戏内唯一） |
+| `callback` | `(...args: unknown[]) => unknown` | 动作执行回调，支持返回 `Promise`（返回值经结构化序列化回传调用方） |
 
-## 返回值
+## 典型用法：配合 LoadOrder 工具栏
 
-无。
+```ts
+context.registerLoadOrder({
+  id: 'plugins',
+  gameId: 377160,
+  title: '插件顺序',
+  modTypes: ['fallout4-data'],
+  actions: [
+    { id: 'auto-sort', label: '自动依赖排序', actionName: 'sortPluginsByMasters' },
+  ],
+  deserializeLoadOrder,
+  serializeLoadOrder,
+})
 
-## 运行流程
+context.registerExtensionAction(377160, 'sortPluginsByMasters', async () => {
+  await sortAndPersistPlugins()
+  return context.api.loadOrder.deploy('plugins')
+})
+```
 
-1. 注册时函数保存在 Worker 的 callback store，主线程保存同签名 proxy。
-2. Web 按 `gameId + actionName` 发起调用。
-3. 主线程通过 proxy RPC 回 Worker 执行真实 callback。
+## 基座内置保留动作名
 
-## 意义
+以下动作名由 `GameContext` 自动挂载给共享工具箱与前置引导，扩展**不应**手动覆盖：
 
-Web 侧的主动触发口：大部分扩展逻辑是「基座在启用时调用你」，而 registerExtensionAction 是反方向的「你暴露能力给 Web 调」。
+- `getExtensionTools`
+- `runExtensionTool`
+- `setExtensionToolPath`
+- `uninstallExtensionTool`
+- `getExtensionRequiredMods`
 
-## 应用场景
-
-- **手动部署**：Web 放一个「部署加载顺序」按钮 → callback 调 `api.loadOrder.deploy`。
-- **状态查询**：如「查询 REDmod 状态」供 Web 展示。
-
-## 注意
-
-与 [registerAction](/reference/context/registerAction) 的区别：`registerAction` 当前仅为 Vortex 兼容保留签名，
-不会注册进 Web 可调用的动作表；需要 Web 可调用请使用本方法。
+需要注册外部工具请统一使用 [registerModTool](/reference/context/registerModTool) 与 [registerRequiredModTools](/reference/context/registerRequiredModTools)。

@@ -1,7 +1,6 @@
 # registerPostInstallerAttributeExtractor
 
-> 在 installer 返回、落地执行**之前**运行，从最终选中的文件集合产出 Mod 持久属性。
-> 面向交互式/条件式安装（如 FOMOD）：仅凭压缩包整体检查无法确定被选中的文件。
+> 在 installer 返回且 SDK 完成 ModType 目标路径路由后、VFS 落盘**之前**运行，基于最终要落地的文件集合提取持久化 Mod 属性（典型场景：FOMOD 交互选择后的实际插件/pak 列表）。
 
 ## 签名
 
@@ -16,43 +15,30 @@ registerPostInstallerAttributeExtractor(
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| priority | `number` | 数值越大越优先 |
-| extractor | [PostInstallerAttributeExtractor](/reference/types/installer#postinstallerattributeextractor) | `(context) => Record<string, unknown> \| Promise<...>` |
+| `priority` | `number` | 优先级（数值越大越优先；同优先级按注册顺序执行） |
+| `extractor` | [PostInstallerAttributeExtractor](/reference/types/installer#postinstallerattributeextractor) | `(context: PostInstallerAttributeContext) => Record<string, unknown> \| Promise<...>` |
 
-抽取上下文 [PostInstallerAttributeContext](/reference/types/installer#postinstallerattributecontext) 关键字段：
+`PostInstallerAttributeContext` 关键字段：
 
-| 字段 | 说明 |
-| --- | --- |
-| instructions | 不可变的 `copy` / `generatefile` 指令视图（最终将执行的落点） |
-| stagingPath | 解压后的暂存目录，可读取被选中的源文件 |
-| modTypeId / installerTypeId | 命中的类型与 installer 标识，可据此区分场景 |
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `gamePath` | `string \| undefined` | **SDK 1.19+**：基座已知的游戏根目录；路由后 `destination` 可能为绝对路径，裁剪相对路径前须校验归属 |
+| `mod` | [DeploymentModIdentity](/reference/types/installer#deploymentmodidentity) | **SDK 1.19+**：基座注入的 `{ modKey, name, version }` |
+| `appid` / `gameId` | `number` | 当前游戏 ID |
+| `modKey` | `string` | 注册 Mod 唯一键 |
+| `installerTypeId` / `modTypeId` | `string` | 命中的 installer 与 ModType ID |
+| `stagingPath` | `string` | 解压/暂存目录路径（只读；不可当作游戏根或归档名） |
+| `archiveFiles` | `readonly string[]` | 压缩包全部文件列表 |
+| `instructions` | `readonly FinalFileInstruction[]` | 最终只读 `copy` / `generatefile` 指令视图 |
 
-## 返回值
+## 约束
 
-无。
-
-## 运行流程
-
-1. installer 返回指令后、基座执行落地**之前**触发。
-2. 按 priority 降序执行，再按注册顺序。
-3. 第一个声明某 key 的抽取器拥有该 key；返回值必须 JSON 兼容。
-4. 抽取器出错会在落地前终止，错误以结构化字段传播。
-
-## 意义
-
-让 Mod 的持久属性反映「用户实际选择」而不是「压缩包全部内容」。预览与启用走同一套抽取，两者观察到的选择结果一致。
-
-## 应用场景
-
-- **FOMOD 选出的 pak 列表**写入属性，供加载顺序与展示使用。
-- 依据选中的文件给 Mod 打上「需要部署工具」类标记。
-
-## 约束（红线）
-
-- 必须**确定性与无副作用**：可以读 `stagingPath` 下被选中的文件，不能写游戏文件、不能弹 UI、不能启动工具。
-- 保留字段 `fomod` / `heyboxModType` 由 installer 和基座持有，抽取器不能写。
+- **所有权规则**：installer 通过 `attribute` 指令返回的 key 优先保留；多个抽取器之间先声明的 key 归先声明者所有。
+- **JSON 兼容校验**：返回值必须是普通对象且所有值均为 JSON 兼容类型（无循环引用、非类实例）；`fomod` 与 `heyboxModType` 为保留字段。
+- **确定且无副作用**：允许读取 `stagingPath` 下的源文件，**禁止**写游戏目录、启动外部工具或弹窗询问用户。
+- 冲突预览、直接启用、FOMOD 静默复用与重配置均会执行本阶段；抛错会在 VFS 执行前中止。
 
 ## 相关类型
 
 - [PostInstallerAttributeContext](/reference/types/installer#postinstallerattributecontext)
-- [PostInstallerAttributeExtractor](/reference/types/installer#postinstallerattributeextractor)
+- [FinalFileInstruction](/reference/types/installer#finalfileinstruction)

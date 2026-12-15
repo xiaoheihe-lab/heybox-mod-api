@@ -1,9 +1,8 @@
 # vfs 与 loadOrder
 
-> 两个「部署级」入口：`vfs.runManagedDeploymentMutation` 面向当前已部署文件的事务式变更；
-> `loadOrder.deploy` 面向全部注册 Mod 的加载顺序部署。两者数据来源与时机不同，不能互相替代。
+> `api.vfs.runManagedDeploymentMutation` 与 `api.loadOrder.deploy` 分别对应「已部署文件的事务式迁移」和「加载顺序队列部署」。
 
-## runManagedDeploymentMutation
+## vfs.runManagedDeploymentMutation
 
 ```ts
 runManagedDeploymentMutation<T = unknown>(
@@ -12,77 +11,57 @@ runManagedDeploymentMutation<T = unknown>(
 ): Promise<ManagedDeploymentMutationResult>
 ```
 
-### 参数
-
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| options | [ManagedDeploymentMutationOptions](/reference/types/vfs#manageddeploymentmutationoptions) | 快照过滤与包含选项 |
-| callback | `(mutation) => T \| Promise<T>` | 在快照上收集变更的回调 |
-
-回调收到的 [ManagedDeploymentMutation](/reference/types/vfs#manageddeploymentmutation) 包含快照
-`{ gamePath, entries, gameFiles? }` 与四个操作方法：
-
-| 方法 | 说明 |
-| --- | --- |
-| moveDeployment({ modKey, from, to, expectedHash? }) | 移动托管文件；expectedHash 用于校验当前内容 |
-| adoptDeployment({ modKey, from, to, expectedHash? }) | 接纳游戏目录已有文件为托管 |
-| setModMetadata({ modKey, patch }) | 更新 mod 元数据 |
-| warn(message, details?) | 记录警告 |
-
-### 返回
-
-[ManagedDeploymentMutationResult](/reference/types/vfs#manageddeploymentmutationresult)：
-`{ ok, applied, warnings }`。
-
-### 运行流程（事务语义）
-
-1. 基座按 options 生成当前部署快照并传入回调。
-2. 回调内调用 mutation 方法**只收集操作**。
-3. 回调返回后，基座**统一应用**所有操作并返回结果。
+用于在快照上以事务方式修改当前已部署托管文件（例如规范化 RE Engine `.pak` 编号、接纳工具生成物为托管文件、批量补写元数据）：
 
 ```ts
-await context.api.vfs.runManagedDeploymentMutation({ modType: 'pak' }, (mutation) => {
-  mutation.moveDeployment({
-    modKey,
-    from: 'Content/Paks/a.pak',
-    to: 'Content/Paks/~mods/a.pak',
-    expectedHash: mutation.entries[0].expectedHash,
-  })
-  mutation.warn('custom-path collision resolved')
-})
+const result = await context.api.vfs.runManagedDeploymentMutation(
+  {
+    modType: 're-pak',
+    includeManagedCurrentHashes: true,
+    includeGameFiles: { directories: ['natives'], extensions: ['.pak'] },
+  },
+  (mutation) => {
+    for (const entry of mutation.entries) {
+      mutation.moveDeployment({
+        modKey: entry.modKey,
+        from: entry.targetPath,
+        to: normalizePakSlot(entry.targetPath),
+        expectedHash: entry.expectedHash,
+      })
+    }
+  },
+)
 ```
 
-## loadOrder.deploy
+回调中可用的变更收集方法：
+
+| 方法 | 作用 |
+| --- | --- |
+| `mutation.moveDeployment({ modKey, from, to, expectedHash? })` | 移动已托管文件并同步更新状态栈 |
+| `mutation.adoptDeployment({ modKey, from, to, expectedHash? })` | 将游戏目录内文件接纳为托管部署 |
+| `mutation.setModMetadata({ modKey, patch })` | 批量更新注册 Mod 的元数据 |
+| `mutation.warn(message, details?)` | 记录一条结构化警告，随结果返回 |
+
+## loadOrder.deploy {#loadorder-deploy}
 
 ```ts
 deploy(providerId: string): Promise<LoadOrderSnapshot>
 ```
 
-### 参数
+将指定 `providerId` 的序列化与部署排入 `LoadOrderManager` 串行队列，避免与用户保存排序、生命周期 reconcile 或外部工具运行并发冲突：
 
-| 参数 | 类型 | 说明 |
+- 适合在自定义扩展动作（[registerExtensionAction](/reference/context/registerExtensionAction)）或外部工具的 `beforeRun`（[registerModTool](/reference/context/registerModTool)）中调用。
+- `serializeLoadOrder` 成功后，若游戏注册了 [registerFileMerge](/reference/context/registerFileMerge)，基座会在同一队列内自动触发合并文件重建。
+
+## 三种机制如何选型
+
+| 机制 | 面向范围 | 适用场景 |
 | --- | --- | --- |
-| providerId | `string` | 目标 provider id（与 [registerLoadOrder](/reference/context/registerLoadOrder) 的 id 一致） |
-
-### 返回
-
-[LoadOrderSnapshot](/reference/types/load-order#loadordersnapshot)：
-`{ supported, providers, providerId?, revision, entries, deploymentStatus, appliedRevision?, lastError? }`。
-
-### 运行流程
-
-1. 进入该 provider 的串行部署队列（不会与另一次部署重叠）。
-2. 依次执行 deserialize → validate → serialize 链。
-3. 成功后持久化 `deploymentStatus: 'clean'` 并调用 `onDidDeploy`（错误仅记日志）。
-
-## 意义与应用场景
-
-- **自定义路径迁移**：Mod 作者改版后文件落点变化，用 moveDeployment 平滑迁移。
-- **文件收养**：把用户手动放进游戏目录的文件纳入管理（adoptDeployment）。
-- **手动部署**：Web 按钮 → `api.loadOrder.deploy` 立即把当前顺序写回游戏。
+| `api.vfs.runManagedDeploymentMutation` | 当前已部署的托管文件 | 重命名/重编号已落盘文件、接纳外部文件 |
+| [registerFileMerge](/reference/context/registerFileMerge) | 多 Mod 共享的同一文本文件 | 合并 INI / XML / JSON 并保留原版与玩家基线 |
+| [registerLoadOrder](/reference/context/registerLoadOrder) + `api.loadOrder.deploy` | 全部已注册 Mod（含已禁用） | 游戏级排序、插件独立开关、写入 `plugins.txt` / `modlist.txt` |
 
 ## 相关类型
 
-- [ManagedDeploymentMutation](/reference/types/vfs#manageddeploymentmutation)
-- [ManagedDeploymentMutationResult](/reference/types/vfs#manageddeploymentmutationresult)
+- [ManagedDeploymentMutation](/reference/types/vfs#manageddeploymentmutation) / [ManagedDeploymentMutationOptions](/reference/types/vfs#manageddeploymentmutationoptions)
 - [LoadOrderSnapshot](/reference/types/load-order#loadordersnapshot)

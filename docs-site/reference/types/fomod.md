@@ -1,24 +1,45 @@
-# fomod 安装向导域
+# fomod 类型参考
 
-> 定义位置：`types/fomod.d.ts`。FOMOD 安装向导相关类型。用法见
-> [fomod 安装向导](/reference/api/fomod)。
+对应源文件：`types/fomod.d.ts`。
 
-## FomodGroupType / FomodOptionType
+## FomodErrorCode
 
 ```ts
-type FomodGroupType = 'SelectAny' | 'SelectAll' | 'SelectExactlyOne' | 'SelectAtMostOne' | 'SelectAtLeastOne'
-type FomodOptionType = 'Required' | 'Recommended' | 'Optional' | 'NotUsable' | 'CouldBeUsable'
+export type FomodErrorCode =
+  | 'FOMOD_INSTALL_CANCELLED'
+  | 'FOMOD_INVALID_CONFIG'
+  | 'FOMOD_UNSUPPORTED_FEATURE'
+  | 'FOMOD_UI_TIMEOUT'
+  | 'FOMOD_SESSION_BUSY'
+  | 'MOD_CONFIGURATION_REQUIRED'
 ```
 
-- 组选择约束：SelectAny 任意、SelectAll 全选、SelectExactlyOne 恰好一个、
-  SelectAtMostOne 至多一个、SelectAtLeastOne 至少一个。
-- 选项类型：Required 必选、Recommended 推荐、Optional 可选、NotUsable 不可用、
-  CouldBeUsable 条件可用。
+## FomodGroupType
+
+```ts
+export type FomodGroupType =
+  | 'SelectAny'
+  | 'SelectAll'
+  | 'SelectExactlyOne'
+  | 'SelectAtMostOne'
+  | 'SelectAtLeastOne'
+```
+
+## FomodOptionType
+
+```ts
+export type FomodOptionType =
+  | 'Required'
+  | 'Recommended'
+  | 'Optional'
+  | 'NotUsable'
+  | 'CouldBeUsable'
+```
 
 ## FomodUiOption
 
 ```ts
-interface FomodUiOption {
+export interface FomodUiOption {
   id: string
   name: string
   description?: string
@@ -29,12 +50,10 @@ interface FomodUiOption {
 }
 ```
 
-单个选项。
-
 ## FomodUiGroup
 
 ```ts
-interface FomodUiGroup {
+export interface FomodUiGroup {
   id: string
   name: string
   type: FomodGroupType
@@ -42,12 +61,10 @@ interface FomodUiGroup {
 }
 ```
 
-选项组。
-
 ## FomodStepRequest
 
 ```ts
-interface FomodStepRequest {
+export interface FomodStepRequest {
   appid?: number
   requestId?: string
   sessionId: string
@@ -66,24 +83,20 @@ interface FomodStepRequest {
 }
 ```
 
-一次步骤选择请求；appid/requestId 由基座注入。
-
 ## FomodStepResponse
 
 ```ts
-interface FomodStepResponse {
+export interface FomodStepResponse {
   requestId?: string
   action: 'next' | 'back' | 'install' | 'cancel'
   selectedOptionIds?: string[]
 }
 ```
 
-用户对一步选择的响应。
-
 ## FomodSessionClosePayload
 
 ```ts
-interface FomodSessionClosePayload {
+export interface FomodSessionClosePayload {
   appid?: number
   sessionId: string
   status: 'completed' | 'cancelled' | 'failed'
@@ -91,12 +104,10 @@ interface FomodSessionClosePayload {
 }
 ```
 
-结束会话的通知。
-
 ## FomodStoredState
 
 ```ts
-interface FomodStoredState {
+export interface FomodStoredState {
   schemaVersion: 1
   protocolVersion: '1.0'
   configHash: string
@@ -105,27 +116,22 @@ interface FomodStoredState {
 }
 ```
 
-已持久化的 FOMOD 选择状态；由基座在 reconfigure/reuse 时注入。
-
-## FomodExtensionApi
-
-```ts
-interface FomodExtensionApi {
-  requestStep(payload: FomodStepRequest): Promise<FomodStepResponse>
-  closeSession(payload: FomodSessionClosePayload): void | Promise<void>
-  resolveFileDependencies(paths: string[]): Promise<{ states: Record<string, 'Active' | 'Missing'> }>
-}
-```
-
-`api.util.fomod` 的门面类型。
-
 ## FomodDeploymentOptions
 
 ```ts
-interface FomodDeploymentOptions {
+export interface FomodDeploymentOptions {
   mode?: 'auto' | 'reconfigure' | 'reuse'
   storedState?: FomodStoredState
 }
 ```
 
-FOMOD 部署上下文（挂载在 [DeploymentOptions.fomod](/reference/types/installer#deploymentoptions)）。
+## FomodExtensionApi
+
+```ts
+export interface FomodExtensionApi {
+  requestStep(payload: FomodStepRequest): Promise<FomodStepResponse>
+  closeSession(payload: FomodSessionClosePayload): void | Promise<void>
+  /** 经主线程校验游戏根目录（gamePath）下相对路径的存在状态（'Active' | 'Missing'） */
+  resolveFileDependencies(paths: string[]): Promise<{ states: Record<string, 'Active' | 'Missing'> }>
+}
+```

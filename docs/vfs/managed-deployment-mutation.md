@@ -1,85 +1,27 @@
 # 托管部署 Mutation
 
-> 定位：`api.vfs.runManagedDeploymentMutation` 面向**当前已部署文件**的事务式变更；
-> 它与 [加载顺序 Load Order](load-order.md)（面向全部注册 Mod）的数据来源、时机和回滚语义不同，
-> 不能互相替代。
-
-## 类型契约
+`context.api.vfs.runManagedDeploymentMutation(options, callback)` 用于在快照上以事务方式调整当前已部署文件的路径、接纳外部文件或批量更新 Mod 元数据：
 
 ```ts
-type ManagedDeploymentEntry = {
-  modKey: string
-  modId?: number
-  fileId?: number
-  versionId?: number
-  modType?: string
-  targetPath: string        // 相对游戏根目录
-  absolutePath: string
-  expectedHash: string
-  currentHash?: string | null
-  exists?: boolean
-  metaInfo?: any
-}
-
-type ManagedDeploymentMutationSnapshot = {
-  gamePath: string
-  entries: ManagedDeploymentEntry[]
-  gameFiles?: ManagedDeploymentGameFile[]
-}
-
-type ManagedDeploymentMutation = ManagedDeploymentMutationSnapshot & {
-  moveDeployment(input: { modKey, from, to, expectedHash? }): void
-  adoptDeployment(input: { modKey, from, to, expectedHash? }): void
-  setModMetadata(input: { modKey, patch }): void
-  warn(message: string, details?: Record<string, unknown>): void
-}
-
-type ManagedDeploymentMutationResult = {
-  ok: boolean
-  applied: number
-  warnings: Array<{ message: string; details?: Record<string, unknown> }>
-}
+const result = await context.api.vfs.runManagedDeploymentMutation(
+  {
+    modType: 'example-pak',
+    includeManagedCurrentHashes: true,
+    includeGameFiles: { directories: ['Mods'], extensions: ['.pak'] },
+  },
+  (mutation) => {
+    for (const entry of mutation.entries) {
+      // mutation.moveDeployment({ modKey, from, to, expectedHash })
+      // mutation.adoptDeployment({ modKey, from, to, expectedHash })
+      // mutation.setModMetadata({ modKey, patch })
+      // mutation.warn('说明', { detail: ... })
+    }
+  },
+)
 ```
 
-## 事务语义
+## 与 FileMerge / LoadOrder 的边界
 
-`runManagedDeploymentMutation` 是事务式入口：
-
-1. 基座创建当前部署快照并传给回调。
-2. 回调内调用 mutation 方法**收集操作**（moveDeployment / adoptDeployment / setModMetadata / warn）。
-3. 回调返回后，基座**统一应用**所有操作并返回 `ManagedDeploymentMutationResult`。
-
-```ts
-await context.api.vfs.runManagedDeploymentMutation({ modType: 'pak' }, (mutation) => {
-  mutation.moveDeployment({
-    modKey,
-    from: 'Content/Paks/a.pak',
-    to: 'Content/Paks/~mods/a.pak',
-    expectedHash: mutation.entries[0].expectedHash,
-  })
-  mutation.warn('custom-path collision resolved')
-})
-```
-
-## 操作语义
-
-| 操作 | 含义 |
-| --- | --- |
-| `moveDeployment` | 把托管文件从 `from` 移动到 `to`；`expectedHash` 用于校验当前内容，不匹配则拒绝 |
-| `adoptDeployment` | 把游戏目录中已有文件接纳为托管部署（`from` → `to` 并纳入管理） |
-| `setModMetadata` | 更新 mod 元数据补丁 |
-| `warn` | 记录警告，随结果返回 |
-
-## 选项
-
-```ts
-type ManagedDeploymentMutationOptions = {
-  modType?: string
-  includeCurrentHashes?: boolean            // @deprecated 用下面两个细粒度开关
-  includeManagedCurrentHashes?: boolean
-  includeGameFileHashes?: boolean
-  includeGameFiles?: { directories?: string[]; extensions?: string[] }
-}
-```
-
-用于控制快照中包含哪些文件与哈希信息，按需开启以控制快照大小。
+- **ManagedDeploymentMutation**：面向**当前已部署的托管文件**，用于重命名、路径规范化（如 RE Engine pak 编号规范化）或接纳外部文件。
+- **FileMerge**（`registerFileMerge`）：面向**多个 Mod 共同修改同一共享文本文件**（INI / XML / JSON），需要基线保留与增删重算。不要用 `registerManagedDeploymentHook` 逐文件手工模拟文件合并。
+- **LoadOrder**（`registerLoadOrder`）：面向**全部已注册 Mod（含未启用/禁用）**的游戏级顺序编排、持久化与部署。

@@ -1,31 +1,42 @@
-# load-order 加载顺序域
+# load-order 类型参考
 
-> 定义位置：`types/load-order.d.ts`。加载顺序相关类型。用法见
-> [registerLoadOrder](/reference/context/registerLoadOrder) 与
-> [vfs 与 loadOrder](/reference/api/vfs-loadorder)。
+对应源文件：`types/load-order.d.ts`。
 
 ## LoadOrderReason
 
 ```ts
-type LoadOrderReason =
-  | 'open' | 'refresh' | 'user-save' | 'manual-deploy'
-  | 'after-enable' | 'after-disable' | 'after-uninstall' | 'after-reconfigure'
+export type LoadOrderReason =
+  | 'open'
+  | 'refresh'
+  | 'user-save'
+  | 'manual-deploy'
+  | 'after-enable'
+  | 'after-disable'
+  | 'after-uninstall'
+  | 'after-reconfigure'
 ```
-
-触发加载顺序交互的原因。
 
 ## LoadOrderDeploymentStatus
 
 ```ts
-type LoadOrderDeploymentStatus = 'clean' | 'dirty' | 'deploying' | 'failed'
+export type LoadOrderDeploymentStatus = 'clean' | 'dirty' | 'deploying' | 'failed'
 ```
 
-部署状态：clean 干净、dirty 待部署、deploying 部署中、failed 失败。
+## LoadOrderErrorCode
+
+```ts
+export type LoadOrderErrorCode =
+  | 'LOAD_ORDER_NOT_SUPPORTED'
+  | 'LOAD_ORDER_STALE'
+  | 'LOAD_ORDER_INVALID'
+  | 'LOAD_ORDER_BUSY'
+  | 'LOAD_ORDER_DEPLOY_FAILED'
+```
 
 ## LoadOrderModSnapshot
 
 ```ts
-interface LoadOrderModSnapshot {
+export interface LoadOrderModSnapshot {
   modKey: string
   modId?: number
   fileId?: number
@@ -33,72 +44,106 @@ interface LoadOrderModSnapshot {
   modType?: string
   enabled: boolean
   metaInfo: Record<string, unknown>
+  /** 当前 manifest 文件栈顶属于该 Mod 的游戏根相对路径（统一 /）；不下发 Web */
+  deployedPaths?: string[]
 }
 ```
 
-参与加载顺序的单个 Mod 快照。
+## LoadOrderEntryBadge
+
+```ts
+export type LoadOrderBadgeTone = 'neutral' | 'info' | 'warning' | 'danger' | 'success'
+
+export interface LoadOrderEntryBadge {
+  label: string
+  tone?: LoadOrderBadgeTone
+  title?: string
+}
+```
+
+## LoadOrderProviderAction
+
+```ts
+export interface LoadOrderProviderAction {
+  id: string
+  label: string
+  actionName: string
+  args?: unknown[]
+}
+```
 
 ## LoadOrderContext
 
 ```ts
-interface LoadOrderContext {
+export interface LoadOrderContext {
   appid: number
   gameId: number
   gamePath: string
   revision: number
   reason: LoadOrderReason
   savedOrder: string[]
+  savedEnabled?: Record<string, boolean>
+  deploymentStatus?: LoadOrderDeploymentStatus
   mods: LoadOrderModSnapshot[]
 }
 ```
 
-加载顺序钩子上下文；`revision` 为乐观锁修订号。
-
 ## LoadOrderEntry
 
 ```ts
-interface LoadOrderEntry {
+export interface LoadOrderEntry {
   id: string
   ownerModKey: string
   name: string
   enabled: boolean
+  external?: boolean
+  locked?: boolean
+  indexLabel?: string
+  badges?: LoadOrderEntryBadge[]
+  warning?: string
+  canToggle?: boolean
   data?: Record<string, unknown>
 }
 ```
 
-一个加载顺序条目；`id` 稳定且在 provider 内唯一，`data` 为扩展私有（不发 Web）。
-
 ## LoadOrderRegistration
 
 ```ts
-interface LoadOrderRegistration {
+export interface LoadOrderRegistration {
   id: string
   gameId: number | string
   title: string
   usageInstructions?: string | string[]
+  /** 负责的 modType 列表；包含通配符 '*' 时可覆盖无 modType 的直装（Direct）Mod */
   modTypes: string[]
+  allowExternalEntries?: boolean
+  allowToggleEnabled?: boolean
+  actions?: LoadOrderProviderAction[]
   isModRelevant?(mod: LoadOrderModSnapshot): boolean | Promise<boolean>
   deserializeLoadOrder(context: LoadOrderContext): LoadOrderEntry[] | Promise<LoadOrderEntry[]>
-  validate?(previous: LoadOrderEntry[], current: LoadOrderEntry[], context: LoadOrderContext): void | Promise<void>
+  validate?(
+    previous: LoadOrderEntry[],
+    current: LoadOrderEntry[],
+    context: LoadOrderContext
+  ): void | Promise<void>
   serializeLoadOrder(entries: LoadOrderEntry[], context: LoadOrderContext): void | Promise<void>
   onDidDeploy?(entries: LoadOrderEntry[], context: LoadOrderContext): void | Promise<void>
 }
 ```
 
-provider 注册配置。各钩子职责见 [registerLoadOrder](/reference/context/registerLoadOrder)。
-
-## LoadOrderPersistedError / LoadOrderPersistedState
+## LoadOrderPersistedState
 
 ```ts
-interface LoadOrderPersistedError {
+export interface LoadOrderPersistedError {
   code: string
   message: string
 }
 
-interface LoadOrderPersistedState {
+export interface LoadOrderPersistedState {
   schemaVersion: 1
   revision: number
   orderedEntryIds: string[]
+  enabledByEntryId?: Record<string, boolean>
   appliedRevision?: number
   deploymentStatus: LoadOrderDeploymentStatus
   lastError?: LoadOrderPersistedError
@@ -106,12 +151,31 @@ interface LoadOrderPersistedState {
 }
 ```
 
-持久化的错误与状态（基座维护，extension 一般只读）。
-
 ## LoadOrderSnapshot
 
 ```ts
-interface LoadOrderSnapshot {
+export interface LoadOrderProviderSummary {
+  id: string
+  title: string
+  usageInstructions?: string[]
+  allowToggleEnabled?: boolean
+  actions?: LoadOrderProviderAction[]
+}
+
+export interface LoadOrderUiEntry {
+  id: string
+  ownerModKey: string
+  name: string
+  enabled: boolean
+  external?: boolean
+  locked?: boolean
+  indexLabel?: string
+  badges?: LoadOrderEntryBadge[]
+  warning?: string
+  canToggle?: boolean
+}
+
+export interface LoadOrderSnapshot {
   supported: boolean
   providers: LoadOrderProviderSummary[]
   providerId?: string
@@ -122,5 +186,3 @@ interface LoadOrderSnapshot {
   lastError?: LoadOrderPersistedError
 }
 ```
-
-`loadOrder.deploy` 的返回快照。

@@ -18,7 +18,7 @@
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | eventName | `string` | 事件名，扩展内自定义 |
-| listener | [ExtensionEventListener](/reference/types/game#extensioneventlistener) | `(...args: any[]) => unknown` |
+| listener | [ExtensionEventListener](/reference/types/api#extensioneventlistener) | `(...args: any[]) => unknown` |
 
 `emitAndAwait` 返回 `Promise<T[]>`：按注册顺序执行监听者，收集返回值中**非 null/undefined** 的部分。
 

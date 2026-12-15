@@ -1,36 +1,52 @@
-# 其他工具
+# console、XML 与其他工具
 
-> `api.util` 下剩余的通用工具：商店辅助、XML 解析、文件名清洗、路径模板。
+> `api.util` 下的开发者控制台日志、商店辅助、XML 读写、文件名清洗与路径模板工具。
+
+## console（SDK 1.19+）
+
+```ts
+context.api.util.console.log(...args: unknown[]): void
+context.api.util.console.warn(...args: unknown[]): void
+context.api.util.console.error(...args: unknown[]): void
+```
+
+- Worker **本地同步** override（不消耗 RPC），与沙箱内被接管的全局 `console` 输出到同一开发者控制台日志流。
+- 支持任意数量与类型参数：原始值、普通对象、数组及 `Error` 实例（显式保留 `name`、`message`、`stack`）。
+- 循环引用自动显示为 `[Circular]`，单条超长展开文本在主线程侧截断为 1200 字符防刷屏。
+
+```ts
+context.api.util.console.log('开始安装', { modKey, fileCount: files.length })
+context.api.util.console.warn('忽略未知条目', entryPath)
+context.api.util.console.error('解析插件头失败', err)
+```
+
+## fileParseApi
+
+```ts
+parseXmlToObject(xml: unknown): Promise<Record<string, unknown>>
+buildXmlFromObject(value: Record<string, unknown>): Promise<string>
+```
+
+| 方法 | 说明 |
+| --- | --- |
+| `parseXmlToObject(xml)` | 基于 `xml2js` 将 XML 文本解析为普通对象 |
+| `buildXmlFromObject(value)` | **SDK 1.19+**：将普通对象序列化为 UTF-8 XML 文本（自动带 `<?xml version="1.0" encoding="UTF-8"?>` 声明头） |
 
 ## GameStoreHelper
 
 ```ts
 findByAppId(appId: number | string | Array<number | string>): Promise<{ gamePath: string } | null>
-getGameInfoByAppid(appid: number): SteamGameInfo | undefined
+getGameInfoByAppid(appid: number): SteamGameInfo | undefined | Promise<SteamGameInfo | undefined>
 initialize(): Promise<void>
 refreshStore(): Promise<void>
 ```
 
 | 方法 | 说明 |
 | --- | --- |
-| findByAppId | 按 appid 查找游戏安装路径；内部自动初始化并刷新商店数据 |
-| getGameInfoByAppid | **同步**返回缓存的 Steam 游戏信息（初始化前可能为 undefined） |
-| initialize | 初始化商店数据 |
-| refreshStore | 刷新商店数据 |
-
-返回类型见 [SteamGameInfo](/reference/types/game#steamgameinfo)。
-
-## fileParseApi
-
-```ts
-parseXmlToObject(xml: unknown): Promise<Record<string, unknown>>
-```
-
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| xml | `unknown` | XML 文本 |
-
-返回：解析后的普通对象。
+| `findByAppId` | 按单个或多个备选 appid 查找游戏安装路径；内部自动初始化并刷新商店数据 |
+| `getGameInfoByAppid` | 获取已缓存的 Steam 游戏信息（注意：在 Worker 沙箱内经 RPC 调用返回 `Promise`，建议统一 `await`） |
+| `initialize` | 初始化本地 Steam 库扫描缓存 |
+| `refreshStore` | 强制重新扫描本地 Steam 库 |
 
 ## sanitizeFilename
 
@@ -38,13 +54,7 @@ parseXmlToObject(xml: unknown): Promise<Record<string, unknown>>
 sanitizeFilename(name: unknown, fallback?: string): string
 ```
 
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| name | `unknown` | 待清洗的文件名 |
-| fallback | `string` | 清洗结果为空时的回退（默认 `'unnamed'`） |
-
-清洗规则：替换 `<>:"/\|?*` 等非法字符、去除尾部点号与空格、连续空白折叠、规避 Windows
-保留设备名（con/prn/aux/nul/com1-9/lpt1-9 前缀加下划线）。**纯本地同步方法**。
+Worker **本地同步**方法：替换 `<>:"/\|?*` 与控制字符为 `_`，去除尾部点号与空格，折叠连续空白，并在命中 Windows 保留设备名（`con` / `prn` / `aux` / `nul` / `com1-9` / `lpt1-9`）时加 `_` 前缀。结果为空时回退至 `fallback`（默认 `'unnamed'`）。
 
 ## pathPattern
 
@@ -52,27 +62,10 @@ sanitizeFilename(name: unknown, fallback?: string): string
 pathPattern(game: { gamePath?: string }, template: string): string
 ```
 
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| game | `{ gamePath?: string }` | 至少包含 gamePath |
-| template | `string` | 形如 `'{gamePath}/mods'` |
-
-把模板中的 `{gamePath}` 替换为实际路径。**纯本地同步方法**，最小实现仅支持 `{gamePath}`。
-
-## 运行流程与意义
-
-- `GameStoreHelper`、`fileParseApi` 经 RPC 到主线程执行。
-- `sanitizeFilename`、`pathPattern` 是纯字符串运算，Worker 本地同步返回，
-  因此可以在 `getTargetPath` 等同步注册函数内直接调用。
-
-## 应用场景
-
-- **Mod 名 → 安全目录名**：用户上传的压缩包名可能含非法字符，落盘前用 `sanitizeFilename`。
-- **目标路径模板**：`getTargetPath` 返回 `pathPattern(game, '{gamePath}/Mods')`。
-- **读 mod 元数据**：XML 格式的 manifest 用 `parseXmlToObject` 转对象。
+Worker **本地同步**方法：把模板中的 `{gamePath}` 替换为实际游戏路径，可在 `registerModType` 的 `getTargetPath` 中直接调用。
 
 ## 相关类型
 
-- [IGameStoreHelper](/reference/types/game#igamestorehelper)
-- [SteamGameInfo](/reference/types/game#steamgameinfo)
+- [IExtensionConsoleApi](/reference/types/api#iextensionconsoleapi)
 - [IExtensionFileParseApi](/reference/types/api#iextensionfileparseapi)
+- [IGameStoreHelper](/reference/types/game#igamestorehelper) / [SteamGameInfo](/reference/types/game#steamgameinfo)
